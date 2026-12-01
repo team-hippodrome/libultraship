@@ -93,6 +93,11 @@ struct TmemRegion {
     uint32_t start, len;           // TMEM byte range
     const uint8_t* raw;            // RDRAM source (for render-target lookup)
     std::vector<uint8_t> data;     // the bytes as loaded (rows compacted)
+    // A LoadBlock with dxt 0 never advances the RDP's line counter, so it writes every row without the odd-row word
+    // swap, while the sampler still reads odd rows swapped. Games store such images with their odd rows pre-swapped.
+    // The swap is undone when a tile first reads the region, once its line length is known (OddRowsUnswap).
+    bool oddRowsSwapped = false;
+    uint32_t unswappedLineBytes = 0; // the line length the odd rows were unswapped for (0: not yet)
 };
 static std::list<TmemRegion> sTmemRegions;
 static void TmemForget(uint32_t start, uint32_t len) {
@@ -226,6 +231,39 @@ static const uint8_t* TmemLoad(uint32_t tmemWord, const uint8_t* src, uint32_t l
         }
     }
     return r.data.data();
+}
+// Swaps the two 32-bit words of every 64-bit TMEM word in the odd rows (lineBytes apart) of data: the RDP's read
+// address XOR on odd rows (4-bit to 16-bit texels).
+static void OddRowsSwap(std::vector<uint8_t>& data, uint32_t lineBytes) {
+    for (size_t row = lineBytes; row + lineBytes <= data.size(); row += 2 * (size_t)lineBytes) {
+        for (size_t k = 0; k + 8 <= lineBytes; k += 8) {
+            uint8_t* w = data.data() + row + k;
+            uint8_t t[4];
+            memcpy(t, w, 4);
+            memcpy(w, w + 4, 4);
+            memcpy(w + 4, t, 4);
+        }
+    }
+}
+static void OddRowsUnswap(TmemRegion* r, uint32_t lineBytes, uint8_t siz) {
+    if (!r->oddRowsSwapped || lineBytes == 0 || lineBytes % 8 != 0 || siz == G_IM_SIZ_32b ||
+        r->unswappedLineBytes == lineBytes) {
+        return;
+    }
+    if (r->unswappedLineBytes != 0) {
+        OddRowsSwap(r->data, r->unswappedLineBytes); // undo the earlier line length's unswap
+    }
+    OddRowsSwap(r->data, lineBytes);
+    r->unswappedLineBytes = lineBytes;
+}
+static TmemRegion* TmemFindMutable(uint32_t tmemWord) {
+    uint32_t a = tmemWord * 8;
+    for (auto it = sTmemRegions.rbegin(); it != sTmemRegions.rend(); ++it) {
+        if (a >= it->start && a < it->start + it->len) {
+            return &*it;
+        }
+    }
+    return nullptr;
 }
 static const TmemRegion* TmemFind(uint32_t tmemWord) {
     uint32_t a = tmemWord * 8;
@@ -1987,8 +2025,9 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
 
 void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
     if (!importReplacement) { // PORT: take the tile's bytes from the TMEM region that covers its TMEM address
-        if (const TmemRegion* r = TmemFind(mRdp->texture_tile[tile].tmem)) {
+        if (TmemRegion* r = TmemFindMutable(mRdp->texture_tile[tile].tmem)) {
             auto& lt = mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index];
+            OddRowsUnswap(r, mRdp->texture_tile[tile].line_size_bytes, mRdp->texture_tile[tile].siz);
             uint32_t off = mRdp->texture_tile[tile].tmem * 8 - r->start;
             if (lt.addr != r->data.data() + off) {
                 lt.addr = r->data.data() + off;
@@ -3951,6 +3990,11 @@ void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint3
     if (mRdp->texture_to_load.raw_tex_metadata.resource == nullptr) { // PORT: snapshot RAM textures (TMEM semantics)
         int slot = mRdp->texture_tile[tile].tmem_index;
         mRdp->loaded_texture[slot].addr = TmemLoad(mRdp->texture_tile[tile].tmem, mRdp->texture_to_load.addr, size_bytes, size_bytes, 1);
+        if (dxt == 0) {
+            if (TmemRegion* r = TmemFindMutable(mRdp->texture_tile[tile].tmem)) {
+                r->oddRowsSwapped = true;
+            }
+        }
     }
     // fprintf(stderr, "GfxDpLoadBlock: line_size = 0x%x; orig = 0x%x; bpp=%d; lrs=%d\n", size_bytes,
     // orig_size_bytes,
