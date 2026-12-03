@@ -4391,10 +4391,9 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
     // dsdx and dtdy are S5.10
     // lrx, lry, ulx, uly are U10.2
     // lrs, lrt are S10.5
-    if (flip) {
-        dsdx = -dsdx;
-        dtdy = -dtdy;
-    }
+    // PORT: no sign change for a flipped rectangle. On the RDP, TEXRECTFLIP only swaps the axes (s steps by dsdx down
+    // the rectangle, t by dtdy across it), which the corner assignment below already does; negating the steps ran s
+    // backwards from uls, so a clamped gradient (Stadium 2's menu scroll bars) showed only its first texel.
     // PORT: a rectangle across the whole native width whose texture does not change horizontally (dsdx 0: every row
     // one colour, e.g. the battle stadiums' sky gradient) reaches past both screen edges, so it also fills the sides
     // of a widescreen picture; pictures (dsdx != 0) keep their 4:3 place. Outside the screen at 4:3.
