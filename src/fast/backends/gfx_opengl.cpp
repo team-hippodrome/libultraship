@@ -179,6 +179,10 @@ static const char* shader_item_to_str(uint32_t item, bool with_alpha, bool only_
                                    : (with_alpha ? "texVal0" : "texVal0.rgb");
             case SHADER_COMBINED:
                 return with_alpha ? "texel" : "texel.rgb";
+            case SHADER_COMBINEDA: // the first cycle's alpha
+                return hint_single_element ? "texel.a"
+                                           : (with_alpha ? "vec4(texel.a, texel.a, texel.a, texel.a)"
+                                                         : "vec3(texel.a, texel.a, texel.a)");
             case SHADER_NOISE:
                 return with_alpha ? "vec4(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")"
                                   : "vec3(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")";
@@ -206,6 +210,8 @@ static const char* shader_item_to_str(uint32_t item, bool with_alpha, bool only_
             case SHADER_TEXEL1:
                 return first_cycle ? "texVal1.a" : "texVal0.a";
             case SHADER_COMBINED:
+                return "texel.a";
+            case SHADER_COMBINEDA:
                 return "texel.a";
             case SHADER_NOISE:
                 return RAND_NOISE;
@@ -343,6 +349,7 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "SHADER_1", SHADER_1 },
         { "SHADER_COMBINED", SHADER_COMBINED },
         { "SHADER_NOISE", SHADER_NOISE },
+        { "SHADER_COMBINEDA", SHADER_COMBINEDA },
         { "o_three_point_filtering", mCurrentFilterMode == FILTER_THREE_POINT },
         { "append_formula", (InvokeFunc)append_formula },
 #ifdef __APPLE__

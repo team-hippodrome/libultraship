@@ -1529,6 +1529,10 @@ static const char* prism_shader_item_to_str(uint32_t item, bool with_alpha, bool
                                    : (with_alpha ? "texVal0" : "texVal0.rgb");
             case SHADER_COMBINED:
                 return with_alpha ? "texel" : "texel.rgb";
+            case SHADER_COMBINEDA: // the first cycle's alpha
+                return hint_single_element ? "texel.a"
+                                           : (with_alpha ? "float4(texel.a, texel.a, texel.a, texel.a)"
+                                                         : "float3(texel.a, texel.a, texel.a)");
             case SHADER_NOISE:
                 return with_alpha ? "float4(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")"
                                   : "float3(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")";
@@ -1557,6 +1561,8 @@ static const char* prism_shader_item_to_str(uint32_t item, bool with_alpha, bool
             case SHADER_TEXEL1:
                 return first_cycle ? "texVal1.a" : "texVal0.a";
             case SHADER_COMBINED:
+                return "texel.a";
+            case SHADER_COMBINEDA:
                 return "texel.a";
             case SHADER_NOISE:
                 return RAND_NOISE;
@@ -1656,6 +1662,7 @@ std::string gfx_direct3d_common_build_shader(size_t& numFloats, const CCFeatures
         { "SHADER_1", SHADER_1 },
         { "SHADER_COMBINED", SHADER_COMBINED },
         { "SHADER_NOISE", SHADER_NOISE },
+        { "SHADER_COMBINEDA", SHADER_COMBINEDA },
         { "o_c", M_ARRAY(cc_features.c, int, 2, 2, 4) },
         { "o_alpha", cc_features.opt_alpha },
         { "o_fog", cc_features.opt_fog },

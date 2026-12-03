@@ -64,7 +64,8 @@ enum {
     SHADER_TEXEL1A,
     SHADER_1,
     SHADER_COMBINED,
-    SHADER_NOISE
+    SHADER_NOISE,
+    SHADER_COMBINEDA // the first cycle's alpha (RGB C input COMBINED_ALPHA); the last value that fits 4 bits
 };
 
 #ifdef __cplusplus
