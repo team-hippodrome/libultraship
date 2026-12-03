@@ -254,6 +254,7 @@ std::string GfxRenderingAPIVK::BuildShaderSource(const CCFeatures& ccFeatures, b
         { "SHADER_1", SHADER_1 },
         { "SHADER_COMBINED", SHADER_COMBINED },
         { "SHADER_NOISE", SHADER_NOISE },
+        { "SHADER_COMBINEDA", SHADER_COMBINEDA },
         { "append_formula", (InvokeFunc)append_formula },
     };
     processor.populate(context);

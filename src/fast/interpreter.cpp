@@ -988,6 +988,11 @@ void Interpreter::GenerateCC(ColorCombiner* comb, const ColorCombinerKey& key) {
                     c[i][0][j] = G_CCMUX_CONVERT_K5;
                 }
                 uint32_t val = 0;
+                // PORT: value 7 is NOISE only in A; in C it is COMBINED_ALPHA (B's 7 is K4, D's is 0, both mapped above)
+                if (j == 2 && c[i][0][j] == G_CCMUX_COMBINED_ALPHA) {
+                    shaderId0 |= (uint64_t)SHADER_COMBINEDA << (i * 32 + j * 4);
+                    continue;
+                }
                 switch (c[i][0][j]) {
                     case G_CCMUX_0:
                         val = SHADER_0;
@@ -3111,6 +3116,18 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
         use_alpha = true;
     }
 
+    // PORT: in the second cycle's RGB, C input 7 is COMBINED_ALPHA (the first cycle's alpha), not noise: the mux
+    // values are per slot, and only A has a noise input. The shader can read the first cycle's alpha only when it
+    // computes alpha, so a draw that blends without alpha gets alpha on and a constant 1 for the second cycle's alpha,
+    // which its blender ignores and which keeps the alpha blend a no-op (Pokemon Quiz's question box lerps two scrolling
+    // textures to its environment colour by their product this way).
+    uint64_t combine_mode = mRdp->combine_mode;
+    if (use_2cyc && ((combine_mode >> (28 + 8)) & 0x1f) == G_CCMUX_COMBINED_ALPHA && !use_alpha) {
+        use_alpha = true;
+        combine_mode &= ~(0xFFFull << (28 + 16));
+        combine_mode |= ((uint64_t)G_ACMUX_0 << (28 + 16)) | ((uint64_t)G_ACMUX_0 << (28 + 19)) |
+                        ((uint64_t)G_ACMUX_0 << (28 + 22)) | ((uint64_t)G_ACMUX_1 << (28 + 25));
+    }
     if (use_alpha) {
         cc_options |= SHADER_OPT(ALPHA);
     }
@@ -3159,7 +3176,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     }
 
     ColorCombinerKey key;
-    key.combine_mode = mRdp->combine_mode;
+    key.combine_mode = combine_mode;
     key.options = cc_options;
 
     ColorCombiner* comb = LookupOrCreateColorCombiner(key);

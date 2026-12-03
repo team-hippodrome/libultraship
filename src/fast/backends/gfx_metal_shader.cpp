@@ -72,6 +72,10 @@ static const char* p_shader_item_to_str(uint32_t item, bool with_alpha, bool onl
                                    : (with_alpha ? "texVal0" : "texVal0.xyz");
             case SHADER_COMBINED:
                 return with_alpha ? "texel" : "texel.xyz";
+            case SHADER_COMBINEDA: // the first cycle's alpha
+                return hint_single_element ? "texel.w"
+                                           : (with_alpha ? "float4(texel.w, texel.w, texel.w, texel.w)"
+                                                         : "float3(texel.w, texel.w, texel.w)");
             case SHADER_NOISE:
                 return with_alpha ? "float4(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")"
                                   : "float3(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")";
@@ -99,6 +103,8 @@ static const char* p_shader_item_to_str(uint32_t item, bool with_alpha, bool onl
             case SHADER_TEXEL1:
                 return first_cycle ? "texVal1.w" : "texVal0.w";
             case SHADER_COMBINED:
+                return "texel.w";
+            case SHADER_COMBINEDA:
                 return "texel.w";
             case SHADER_NOISE:
                 return RAND_NOISE;
@@ -228,6 +234,7 @@ MTL::VertexDescriptor* gfx_metal_build_shader(std::string& result, size_t& numFl
         { "SHADER_1", SHADER_1 },
         { "SHADER_COMBINED", SHADER_COMBINED },
         { "SHADER_NOISE", SHADER_NOISE },
+        { "SHADER_COMBINEDA", SHADER_COMBINEDA },
         { "FILTER_THREE_POINT", Fast::FILTER_THREE_POINT },
         { "o_c", M_ARRAY(cc_features.c, int, 2, 2, 4) },
         { "o_alpha", cc_features.opt_alpha },
