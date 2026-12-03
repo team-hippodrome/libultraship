@@ -1035,6 +1035,7 @@ void Interpreter::GenerateCC(ColorCombiner* comb, const ColorCombinerKey& key) {
                     case G_CCMUX_PRIMITIVE_ALPHA:
                     case G_CCMUX_PRIM_LOD_FRAC:
                     case G_CCMUX_SHADE:
+                    case G_CCMUX_SHADE_ALPHA:
                     case G_CCMUX_ENVIRONMENT:
                     case G_CCMUX_ENV_ALPHA:
                     case G_CCMUX_LOD_FRACTION:
@@ -3480,6 +3481,11 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
                     }
                     case G_CCMUX_ENV_ALPHA: {
                         tmp.r = tmp.g = tmp.b = mRdp->env_color.a;
+                        color = &tmp;
+                        break;
+                    }
+                    case G_CCMUX_SHADE_ALPHA: {
+                        tmp.r = tmp.g = tmp.b = v_arr[i]->color.a;
                         color = &tmp;
                         break;
                     }
