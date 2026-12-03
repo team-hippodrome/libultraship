@@ -4490,6 +4490,17 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
     LoadedVertex* ll = &mRsp->loaded_vertices[MAX_VERTICES + 1];
     LoadedVertex* lr = &mRsp->loaded_vertices[MAX_VERTICES + 2];
     LoadedVertex* ur = &mRsp->loaded_vertices[MAX_VERTICES + 3];
+    // A step of 0 repeats one texel along that axis, and the RDP samples texel uls itself. Without an offset the
+    // coordinate sits on the edge between two texels and bilinear filtering blends them, so move it to the texel's
+    // centre (half a texel in S10.5). Point sampling picks the same texel either way.
+    if (dsdx == 0) {
+        uls += 16; // S10.5
+        lrs += 16;
+    }
+    if (dtdy == 0) {
+        ult += 16;
+        lrt += 16;
+    }
     ul->u = uls;
     ul->v = ult;
     lr->u = lrs;
@@ -4687,9 +4698,17 @@ void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
         lry += 1 << 2;
     }
 
+    // A fill rectangle has no texture coefficients. In 1-cycle and 2-cycle mode the RDP still runs the combiner, and a
+    // combiner that reads a texel gets s = t = 0 at every pixel, the tile's first texel (sampled at its centre here).
+    // The corners would otherwise keep the previous texture rectangle's coordinates and stretch its texture over the
+    // fill.
     for (int i = MAX_VERTICES; i < MAX_VERTICES + 4; i++) {
         LoadedVertex* v = &mRsp->loaded_vertices[i];
         v->color = mRdp->fill_color;
+        if (mode != G_CYC_FILL && mode != G_CYC_COPY) {
+            v->u = 16;
+            v->v = 16;
+        }
     }
 
     uint64_t saved_combine_mode = mRdp->combine_mode;
