@@ -97,6 +97,7 @@ static void VertexArraySetAttribs(ShaderProgram* prg) {
 void GfxRenderingAPIOGL::SetUniforms(ShaderProgram* prg) const {
     glUniform1i(prg->frameCountLocation, mFrameCount);
     glUniform1f(prg->noiseScaleLocation, mCurrentNoiseScale);
+    glUniform1f(prg->framebufferHeightLocation, (float)mFrameBuffers[mCurrentFrameBuffer].height);
 }
 
 void GfxRenderingAPIOGL::SetPerDrawUniforms() {
@@ -319,6 +320,11 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "o_2cyc", cc_features.opt_2cyc },
         { "o_alpha_threshold", cc_features.opt_alpha_threshold },
         { "o_blend_alpha_twice", cc_features.opt_blend_alpha_twice },
+        { "o_standard_blend_alpha_5bit", cc_features.opt_standard_blend_alpha_5bit },
+        { "o_standard_alpha_dither_pattern", (cc_features.standard_blend_alpha_dither & 3) < 2 },
+        { "o_standard_alpha_dither_noise", (cc_features.standard_blend_alpha_dither & 3) == 2 },
+        { "o_standard_alpha_dither_invert", (cc_features.standard_blend_alpha_dither & 3) == 1 },
+        { "o_standard_alpha_dither_bayer", (cc_features.standard_blend_alpha_dither & 4) != 0 },
         { "o_invisible", cc_features.opt_invisible },
         { "o_grayscale", cc_features.opt_grayscale },
         { "o_prim_depth", cc_features.opt_prim_depth },
@@ -326,6 +332,7 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "o_masks", M_ARRAY(cc_features.used_masks, bool, 2) },
         { "o_blend", M_ARRAY(cc_features.used_blend, bool, 2) },
         { "o_clamp", M_ARRAY(cc_features.clamp, bool, 2, 2) },
+        { "o_tex_coord_precision", M_ARRAY(cc_features.tex_coord_precision, int, 2, 2) },
         { "o_inputs", cc_features.numInputs },
         { "o_do_mix", M_ARRAY(cc_features.do_mix, bool, 2, 2) },
         { "o_do_single", M_ARRAY(cc_features.do_single, bool, 2, 2) },
@@ -440,6 +447,7 @@ static std::string BuildVsShader(const CCFeatures& cc_features) {
     prism::ContextItems mContext = { { "VERTEX_SHADER", true },
                                      { "o_textures", M_ARRAY(cc_features.usedTextures, bool, 2) },
                                      { "o_clamp", M_ARRAY(cc_features.clamp, bool, 2, 2) },
+        { "o_tex_coord_precision", M_ARRAY(cc_features.tex_coord_precision, int, 2, 2) },
                                      { "o_fog", cc_features.opt_fog },
                                      { "o_grayscale", cc_features.opt_grayscale },
                                      { "o_alpha", cc_features.opt_alpha },
@@ -678,6 +686,7 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
 
     prg->frameCountLocation = glGetUniformLocation(shader_program, "frame_count");
     prg->noiseScaleLocation = glGetUniformLocation(shader_program, "noise_scale");
+    prg->framebufferHeightLocation = glGetUniformLocation(shader_program, "framebuffer_height");
     prg->prim_depth_location = glGetUniformLocation(shader_program, "prim_depth");
     prg->texture_width_location = glGetUniformLocation(shader_program, "texture_width");
     prg->texture_height_location = glGetUniformLocation(shader_program, "texture_height");

@@ -379,6 +379,17 @@ GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t sha
     static std::mutex sSourceMutex;
     CCFeatures cc_features;
     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
+    if (cc_features.opt_rgba16_blend_store && getenv("PORT_TRACE_RGBA16_STORE")) {
+        fprintf(stderr, "[rgba16-store] Apple=%d srgb=%d samples=%u id1=%016llx\n",
+                mDevice->supportsFamily(MTL::GPUFamilyApple2), srgb, msaa_level,
+                (unsigned long long)shader_id1);
+    }
+    // Attachment reads require Apple tile memory. Keep the ordinary renderer
+    // for untested multisample/sRGB variants and non-Apple Metal devices.
+    if (cc_features.opt_rgba16_blend_store &&
+        (!cc_features.opt_alpha || !mDevice->supportsFamily(MTL::GPUFamilyApple2) || srgb || msaa_level != 1)) {
+        cc_features.opt_rgba16_blend_store = false;
+    }
 
     BuiltShader built;
     built.threePoint = three_point;
@@ -416,7 +427,7 @@ GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t sha
     pipeline_descriptor->colorAttachments()->object(0)->setPixelFormat(srgb ? MTL::PixelFormatBGRA8Unorm_sRGB
                                                                                  : MTL::PixelFormatBGRA8Unorm);
     pipeline_descriptor->setDepthAttachmentPixelFormat(MTL::PixelFormatDepth32Float);
-    if (cc_features.opt_alpha) {
+    if (cc_features.opt_alpha && !cc_features.opt_rgba16_blend_store) {
         pipeline_descriptor->colorAttachments()->object(0)->setBlendingEnabled(true);
         // PORT: dual-source (default.shader.metal): RGB = src * a + dst * (1 - a) with a = color1.a; alpha = coverage
         // (color.a: 1, or 0 for o_invisible draws, which keep the old alpha). Was alpha = dst: in a render-to-texture

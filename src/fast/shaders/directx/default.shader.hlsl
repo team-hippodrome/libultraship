@@ -221,6 +221,21 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
     @for(i in 0..2)
         @if(o_textures[i])
             float2 tc@{i} = input.uv@{i};
+            float2 uvQuantTexSize@{i} = float2(textures[@{i}].width, textures[@{i}].height);
+            // RDP S10.5 is quantized before a tile left shift amplifies it.
+            @for(j in 0..2)
+                @if(!(o_tex_coord_precision[i][j] == 0))
+                    @{mode = o_tex_coord_precision[i][j]}
+                    @{code = mode - (8 * (mode / 8))}
+                    float uvStep@{(i * 2) + j} = exp2(1.0 - float(@{code}));
+                    float uvPhase@{(i * 2) + j} = float(@{mode / 8}) * 0.25;
+                    @if(j == 0)
+                        tc@{i}.x = (floor((tc@{i}.x * uvQuantTexSize@{i}.x - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / uvQuantTexSize@{i}.x;
+                    @else
+                        tc@{i}.y = (floor((tc@{i}.y * uvQuantTexSize@{i}.y - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / uvQuantTexSize@{i}.y;
+                    @end
+                @end
+            @end
             @{s = o_clamp[i][0]}
             @{t = o_clamp[i][1]}
             @if(s || t)
@@ -360,6 +375,28 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
             float blend_weight = floor(blend_alpha8 / 8.0) / 32.0;
             // The final RDP blender bypasses an opaque standard blend; the first never does.
             texel.a = blend_weight * (blend_alpha8 >= 255.0 ? 1.0 : blend_weight);
+        @end
+        // A final forced standard blend uses 5-bit factors; opaque alpha bypasses it.
+        @if(o_standard_blend_alpha_5bit)
+            float final_alpha8 = floor(texel.a * 255.0 + 0.5);
+            float final_alpha_dither = 0.0;
+            @if(o_standard_alpha_dither_pattern)
+                int2 blend_pixel = int2(floor(screenSpace.xy * noise_scale));
+                @if(o_standard_alpha_dither_bayer)
+                    const int blend_dither_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
+                @else
+                    const int blend_dither_matrix[16] = {0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0};
+                @end
+                final_alpha_dither = float(blend_dither_matrix[(blend_pixel.y & 3) * 4 + (blend_pixel.x & 3)]);
+                @if(o_standard_alpha_dither_invert)
+                    final_alpha_dither = 7.0 - final_alpha_dither;
+                @end
+            @end
+            @if(o_standard_alpha_dither_noise)
+                final_alpha_dither = floor(random(float3(floor(screenSpace.xy * noise_scale), float(noise_frame))) * 8.0);
+            @end
+            final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
+            texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
         @end
     @end
 

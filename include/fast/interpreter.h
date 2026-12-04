@@ -89,7 +89,12 @@ enum class ShaderOpts {
     PRIM_DEPTH,
     PRISM_SHADER, // 16-bit width
     BLEND_ALPHA_TWICE = 33, // bits 17..32 hold the Prism shader ID
-    MAX
+    STANDARD_BLEND_ALPHA_5BIT = 34,
+    STANDARD_BLEND_ALPHA_DITHER = 35, // 3-bit field: alpha mode + RGB matrix selector
+    TEX_COORD_PRECISION = 38, // four 5-bit fields: left shift and coordinate-grid phase
+    RGBA16_BLEND_STORE = 58,
+    RGBA16_BLEND_STORE_RGB_DITHER = 59, // two-bit RGB dither mode
+    MAX = 61
 };
 
 #define SHADER_OPT(opt) (uint64_t(1) << static_cast<int>(ShaderOpts::opt))
@@ -122,6 +127,11 @@ struct CCFeatures {
     bool opt_grayscale;
     bool opt_prim_depth;
     bool opt_blend_alpha_twice;
+    bool opt_standard_blend_alpha_5bit;
+    uint8_t standard_blend_alpha_dither;
+    int tex_coord_precision[2][2];
+    bool opt_rgba16_blend_store;
+    uint8_t rgba16_blend_store_rgb_dither;
     bool usedTextures[2];
     bool used_masks[2];
     bool used_blend[2];
@@ -222,6 +232,7 @@ typedef std::pair<const TextureCacheKey, struct TextureCacheValue> TextureCacheN
 
 struct TextureCacheValue {
     uint32_t texture_id;
+    uint32_t uploaded_width = 0, uploaded_height = 0;
     uint8_t cms, cmt;
     bool linear_filter;
 

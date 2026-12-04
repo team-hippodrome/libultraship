@@ -755,9 +755,22 @@ struct TimeRenderCall {
 
 RenderTiming sUploadTiming, sDrawTiming, sShaderTiming;
 size_t sTriangleCount = 0;
+thread_local TextureCacheValue* sTextureUploadTarget = nullptr;
+
+struct TextureUploadScope {
+    TextureCacheValue* previous;
+    explicit TextureUploadScope(TextureCacheValue* target) : previous(sTextureUploadTarget) {
+        sTextureUploadTarget = target;
+    }
+    ~TextureUploadScope() { sTextureUploadTarget = previous; }
+};
 
 void UploadTimed(Fast::GfxRenderingAPI* api, const uint8_t* pixels, uint32_t width, uint32_t height) {
     TimeRenderCall timer(sUploadTiming);
+    if (sTextureUploadTarget != nullptr) {
+        sTextureUploadTarget->uploaded_width = width;
+        sTextureUploadTarget->uploaded_height = height;
+    }
     api->UploadTexture(pixels, width, height);
 }
 } // namespace
@@ -2186,6 +2199,7 @@ void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
 
     // Guard against zero-sized textures that would cause divide-by-zero
     // or GPU API errors in UploadTexture.
+    TextureUploadScope upload_scope(&mRenderingState.mTextures[i]->second);
     if (mRdp->texture_tile[tile].line_size_bytes == 0 || mRdp->loaded_texture[tmemIdex].size_bytes == 0 ||
         origAddr == nullptr) {
         return;
@@ -2701,6 +2715,35 @@ static bool CombinerUsesTexture(uint64_t cm, bool twoCycle) {
     return false;
 }
 
+static unsigned TextureCoordinatePrecisionMode(unsigned shift, unsigned origin, bool linear) {
+    if (shift <= 10 || shift > 15) return 0;
+    // RDP perspective division produces integer S10.5 before tile left shifts.
+    // Preserve that grid after the vertex path applies shift, tile origin and
+    // the GPU filter's half-texel bias. Only a quarter-texel phase is needed.
+    const unsigned code = shift - 10;
+    unsigned phase = ((linear ? 2u : 0u) - origin) & 3u;
+    if (code == 2) phase &= 1u;
+    if (code >= 3) phase = 0;
+    return code | (phase << 3);
+}
+
+// The first blender is an exact identity, so the remaining operation is the
+// standard forced final blend. Coverage follows the backend's existing mask;
+// each visible fragment still writes coverage alpha one, including alpha zero.
+static bool Rgba16BlendStoreEligible(const RDP* rdp, bool mainFramebuffer,
+                                    bool customShader, bool invisible, bool disabled,
+                                    const char* backend) {
+    return mainFramebuffer && !customShader && !invisible && !disabled &&
+           strcmp(backend, "Metal") == 0 &&
+           rdp->color_image_format == G_IM_FMT_RGBA && rdp->color_image_size == G_IM_SIZ_16b &&
+           (rdp->other_mode_h & (3u << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE &&
+           (rdp->other_mode_l & FORCE_BL) != 0 &&
+           (rdp->other_mode_l & 0xCCCC0000u) == 0x0C080000u &&
+           (rdp->other_mode_l & 0x33330000u) == 0x00100000u &&
+           ((rdp->other_mode_h >> 4) & 3u) != 2 &&
+           ((rdp->other_mode_h >> 6) & 3u) != 2;
+}
+
 // A uniform opaque RGBA5551 channel cannot scan out above 31 << 3. The VI
 // reconstructs dithered midtones, so apply only this saturation ceiling, and
 // only where the combiner/blender prove an unmodified constant opaque write.
@@ -3087,11 +3130,12 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
                     r1 ? (const void*)r1->raw : nullptr, v1->x / v1->w, v1->y / v1->w);
         }
         if (seen.insert(key).second) {
-            fprintf(stderr, "[draw] cc=%016llx oml=%08x omh=%08x geo=%08x dec=%d tex=%p fmt=%d siz=%d prim=%02x%02x%02x%02x env=%02x%02x%02x%02x v1=%02x%02x%02x%02x\n",
+            fprintf(stderr, "[draw] cc=%016llx oml=%08x omh=%08x geo=%08x dec=%d tex=%p fmt=%d siz=%d prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fog=%02x%02x%02x%02x v1=%02x%02x%02x%02x\n",
                     (unsigned long long)cc_id, mRdp->other_mode_l, mRdp->other_mode_h, mRsp->geometry_mode, (int)zmode_decal, tex,
                     mRdp->texture_tile[mRdp->first_tile_index].fmt, mRdp->texture_tile[mRdp->first_tile_index].siz,
                     mRdp->prim_color.r, mRdp->prim_color.g, mRdp->prim_color.b, mRdp->prim_color.a,
                     mRdp->env_color.r, mRdp->env_color.g, mRdp->env_color.b, mRdp->env_color.a,
+                    mRdp->fog_color.r, mRdp->fog_color.g, mRdp->fog_color.b, mRdp->fog_color.a,
                     v1->color.r, v1->color.g, v1->color.b, v1->color.a);
             int t1 = (mRdp->first_tile_index + 1) & 7;
             const auto& lt0 = mRdp->loaded_texture[mRdp->texture_tile[mRdp->first_tile_index].tmem_index];
@@ -3194,6 +3238,23 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     if (use_2cyc && (mRdp->other_mode_l & FORCE_BL) &&
         (mRdp->other_mode_l & 0xFFFF0000u) == 0x00500000u) {
         cc_options |= SHADER_OPT(BLEND_ALPHA_TWICE);
+    } else if (use_2cyc && (mRdp->other_mode_l & FORCE_BL) &&
+               (mRdp->other_mode_l & 0x33330000u) == 0x00100000u) {
+        // The final standard RDP blender uses a five-bit forced weight. Its
+        // alpha-255 shortcut remains opaque; intermediate alpha uses q/32.
+        cc_options |= SHADER_OPT(STANDARD_BLEND_ALPHA_5BIT);
+        cc_options |= uint64_t((mRdp->other_mode_h >> 4) & 7u)
+                      << static_cast<int>(ShaderOpts::STANDARD_BLEND_ALPHA_DITHER);
+    }
+
+    // Guest RGBA16 blend precision on supported Apple Metal main targets.
+    // Other targets retain the existing renderer; the opt-out is diagnostic.
+    static const bool no_rgba16_store = getenv("PORT_NO_RGBA16_BLEND_STORE") != nullptr;
+    if (Rgba16BlendStoreEligible(mRdp, !mFbActive, !mShaderStack.empty(), invisible,
+                                no_rgba16_store, mRapi->GetName())) {
+        cc_options |= SHADER_OPT(RGBA16_BLEND_STORE);
+        cc_options |= uint64_t((mRdp->other_mode_h >> 6) & 3u)
+                      << static_cast<int>(ShaderOpts::RGBA16_BLEND_STORE_RGB_DITHER);
     }
 
     if (!mShaderStack.empty()) {
@@ -3225,6 +3286,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     uint32_t tex_width[2], tex_height[2], tex_width2[2], tex_height2[2];
     float rttRow[2] = { 0, 0 };
     float rttCol[2] = { 0, 0 };
+    bool bound_rtt[2] = { false, false };
     uint32_t effective_tile[2];
 
     for (int i = 0; i < 2; i++) {
@@ -3358,6 +3420,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
                 RttInfo rtt;
                 float row, col = 0;
                 if (i == 0 && !sInOffscreen && RttLookup(mRdp->loaded_texture[mRdp->texture_tile[tile].tmem_index].raw_addr, &rtt, &row, &col)) {
+                    bound_rtt[i] = true;
                     tex_width[i] = rtt.w; // UVs are relative to the whole buffer, the tile starts at (col, row)
                     tex_height[i] = rtt.h;
                     rttRow[i] = row;
@@ -3395,6 +3458,33 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
                 mRenderingState.mTextures[i]->second.cms = cms;
                 mRenderingState.mTextures[i]->second.cmt = cmt;
             }
+        }
+    }
+
+    if (!is_rect && mShaderStack.empty()) {
+        const bool linear = (mRdp->other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+        uint64_t precision_options = 0;
+        for (unsigned i = 0; i < 2; i++) {
+            if (!comb->usedTextures[i]) continue;
+            const auto& tile = mRdp->texture_tile[effective_tile[i]];
+            const auto& loaded = mRdp->loaded_texture[tile.tmem_index];
+            const auto* cached = mRenderingState.mTextures[i];
+            // The shader quantizes in uploaded texels. Do not apply that grid
+            // to trimmed, replaced or scaled render-target coordinate spaces.
+            if (bound_rtt[i] || mFbTextures.count((uintptr_t)loaded.addr) ||
+                mFbTextures.count((uintptr_t)loaded.raw_addr) || cached == nullptr ||
+                cached->second.uploaded_width != tex_width[i] || cached->second.uploaded_height != tex_height[i] ||
+                loaded.raw_tex_metadata.h_byte_scale != 1 || loaded.raw_tex_metadata.v_pixel_scale != 1) continue;
+            const unsigned modes[] = { TextureCoordinatePrecisionMode(tile.shifts, tile.uls, linear),
+                                       TextureCoordinatePrecisionMode(tile.shiftt, tile.ult, linear) };
+            for (unsigned axis = 0; axis < 2; axis++) {
+                precision_options |= uint64_t(modes[axis])
+                    << (static_cast<int>(ShaderOpts::TEX_COORD_PRECISION) + 5 * (2 * i + axis));
+            }
+        }
+        if (precision_options) {
+            key.options |= precision_options;
+            comb = LookupOrCreateColorCombiner(key);
         }
     }
 
@@ -8318,6 +8408,18 @@ void gfx_cc_get_features(uint64_t shader_id0, uint64_t shader_id1, struct CCFeat
     cc_features->opt_grayscale = (shader_id1 & SHADER_OPT(GRAYSCALE)) != 0;
     cc_features->opt_prim_depth = (shader_id1 & SHADER_OPT(PRIM_DEPTH)) != 0;
     cc_features->opt_blend_alpha_twice = (shader_id1 & SHADER_OPT(BLEND_ALPHA_TWICE)) != 0;
+    cc_features->opt_standard_blend_alpha_5bit = (shader_id1 & SHADER_OPT(STANDARD_BLEND_ALPHA_5BIT)) != 0;
+    cc_features->opt_rgba16_blend_store = (shader_id1 & SHADER_OPT(RGBA16_BLEND_STORE)) != 0;
+    cc_features->rgba16_blend_store_rgb_dither =
+        (shader_id1 >> static_cast<int>(ShaderOpts::RGBA16_BLEND_STORE_RGB_DITHER)) & 3u;
+    cc_features->standard_blend_alpha_dither =
+        (shader_id1 >> static_cast<int>(ShaderOpts::STANDARD_BLEND_ALPHA_DITHER)) & 7u;
+    for (unsigned i = 0; i < 2; i++) {
+        for (unsigned axis = 0; axis < 2; axis++) {
+            cc_features->tex_coord_precision[i][axis] =
+                (shader_id1 >> (static_cast<int>(ShaderOpts::TEX_COORD_PRECISION) + 5 * (2 * i + axis))) & 31u;
+        }
+    }
 
     cc_features->clamp[0][0] = shader_id1 & SHADER_OPT(TEXEL0_CLAMP_S);
     cc_features->clamp[0][1] = shader_id1 & SHADER_OPT(TEXEL0_CLAMP_T);
