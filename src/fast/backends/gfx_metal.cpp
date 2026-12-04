@@ -372,8 +372,9 @@ void GfxRenderingAPIMetal::ClearShaderCache() {
     }
 }
 
-// The store option is generated only for a single-sampled main target. Warm-up
-// may request another window sample count, but must preserve that key's meaning.
+// Raster-order color inputs run per covered sample at the supported 1x/2x/4x
+// targets. Compile one sample-independent library; PipelineFor creates the
+// actual sample-count state. Warm-up must not choose the library from window0.
 static uint32_t ShaderBuildSampleCount(const CCFeatures& features, uint32_t requested) {
     return features.opt_rgba16_blend_store ? 1 : requested;
 }
@@ -387,14 +388,15 @@ GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t sha
     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
     msaa_level = ShaderBuildSampleCount(cc_features, msaa_level);
     if (cc_features.opt_rgba16_blend_store && getenv("PORT_TRACE_RGBA16_STORE")) {
-        fprintf(stderr, "[rgba16-store] Apple=%d srgb=%d samples=%u id1=%016llx\n",
+        fprintf(stderr, "[rgba16-store-build] Apple=%d srgb=%d librarySamples=%u id1=%016llx\n",
                 mDevice->supportsFamily(MTL::GPUFamilyApple2), srgb, msaa_level,
                 (unsigned long long)shader_id1);
     }
-    // Attachment reads require Apple tile memory. Keep the ordinary renderer
-    // for untested multisample/sRGB variants and non-Apple Metal devices.
+    // Attachment reads require Apple tile memory and a linear color target.
+    // Interpreter eligibility separately limits the actual main target to the
+    // proven 1x/2x/4x sample counts; all variants share this fragment library.
     if (cc_features.opt_rgba16_blend_store &&
-        (!cc_features.opt_alpha || !mDevice->supportsFamily(MTL::GPUFamilyApple2) || srgb || msaa_level != 1)) {
+        (!cc_features.opt_alpha || !mDevice->supportsFamily(MTL::GPUFamilyApple2) || srgb)) {
         cc_features.opt_rgba16_blend_store = false;
     }
 
@@ -1000,6 +1002,10 @@ void GfxRenderingAPIMetal::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, si
         current_framebuffer.mLastShaderProgram = mShaderProgram;
 
         MTL::RenderPipelineState* pipeline_state = PipelineFor(mShaderProgram, current_framebuffer.mMsaaLevel);
+        if ((mShaderProgram->shader_id1 & SHADER_OPT(RGBA16_BLEND_STORE)) && getenv("PORT_TRACE_RGBA16_STORE")) {
+            fprintf(stderr, "[rgba16-store-draw] framebuffer=%d actualSamples=%u\n",
+                    mCurrentFramebuffer, current_framebuffer.mMsaaLevel);
+        }
         current_framebuffer.mCommandEncoder->setRenderPipelineState(pipeline_state);
     }
 

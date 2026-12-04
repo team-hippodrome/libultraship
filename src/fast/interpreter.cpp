@@ -2733,7 +2733,8 @@ static unsigned TextureCoordinatePrecisionMode(unsigned shift, unsigned origin, 
 static bool Rgba16BlendStoreEligible(const RDP* rdp, bool mainFramebuffer, unsigned msaaLevel,
                                     bool customShader, bool invisible, bool disabled,
                                     const char* backend) {
-    return mainFramebuffer && msaaLevel == 1 && !customShader && !invisible && !disabled &&
+    return mainFramebuffer && (msaaLevel == 1 || msaaLevel == 2 || msaaLevel == 4) &&
+           !customShader && !invisible && !disabled &&
            strcmp(backend, "Metal") == 0 &&
            rdp->color_image_format == G_IM_FMT_RGBA && rdp->color_image_size == G_IM_SIZ_16b &&
            (rdp->other_mode_h & (3u << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE &&
