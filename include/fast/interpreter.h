@@ -346,6 +346,7 @@ struct RDP {
     bool viewport_or_scissor_changed;
     void* z_buf_address;
     void* color_image_address;
+    uint32_t color_image_format, color_image_size;
 };
 
 typedef enum Attribute {

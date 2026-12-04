@@ -65,6 +65,7 @@ std::stack<std::string> currentDir;
 // Based off the current set native dimensions or active framebuffer
 // PORT PATCH: render-to-texture state (see GfxDpSetColorImage)
 bool gPortDrawLog = false; // PORT debug: set by the port for the frame whose draw states are listed
+uint64_t gPortDrawLogSerial = 0; // changed once for each captured draw, not for each triangle
 
 // PORT debug switches, read once: getenv scans the whole environment, and these are checked per command or per frame
 #define PORT_ENV_SWITCH(fn, name)                          \
@@ -2700,6 +2701,35 @@ static bool CombinerUsesTexture(uint64_t cm, bool twoCycle) {
     return false;
 }
 
+// A uniform opaque RGBA5551 channel cannot scan out above 31 << 3. The VI
+// reconstructs dithered midtones, so apply only this saturation ceiling, and
+// only where the combiner/blender prove an unmodified constant opaque write.
+static const RGBA* OpaqueRgba16Constant(const RDP* rdp) {
+    if (rdp->color_image_format != G_IM_FMT_RGBA || rdp->color_image_size != G_IM_SIZ_16b ||
+        (rdp->other_mode_h & (3u << G_MDSFT_CYCLETYPE)) != G_CYC_2CYCLE ||
+        (rdp->other_mode_l & 0xFFFF0000u) != 0x0C180000u) {
+        return nullptr;
+    }
+    unsigned source = 0;
+    for (unsigned cycle = 0; cycle < 2; cycle++) {
+        uint32_t rgb = (rdp->combine_mode >> (cycle * 28)) & 0xFFFFu;
+        uint32_t alpha = (rdp->combine_mode >> (cycle * 28 + 16)) & 0xFFFu;
+        unsigned a = rgb & 15u, b = (rgb >> 4) & 15u, c = (rgb >> 8) & 31u;
+        bool zeroRgbTerm = c == G_CCMUX_0 || (a >= 8 && b >= 8) || (a == b && a <= G_CCMUX_ENVIRONMENT);
+        bool zeroAlphaTerm = ((alpha >> 6) & 7u) == G_ACMUX_0 || (alpha & 7u) == ((alpha >> 3) & 7u);
+        unsigned rgbD = (rgb >> 13) & 7u, alphaD = (alpha >> 9) & 7u;
+        if (!zeroRgbTerm || !zeroAlphaTerm || rgbD != alphaD) return nullptr;
+        if (cycle == 0) {
+            if (rgbD != G_CCMUX_PRIMITIVE && rgbD != G_CCMUX_ENVIRONMENT) return nullptr;
+            source = rgbD;
+        } else if (rgbD != G_CCMUX_COMBINED) {
+            return nullptr;
+        }
+    }
+    const RGBA* color = source == G_CCMUX_PRIMITIVE ? &rdp->prim_color : &rdp->env_color;
+    return color->a == 255 ? color : nullptr;
+}
+
 void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     struct LoadedVertex* v1 = &mRsp->loaded_vertices[vtx1_idx];
     struct LoadedVertex* v2 = &mRsp->loaded_vertices[vtx2_idx];
@@ -3044,6 +3074,8 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     }
     if (gPortDrawLog) { // PORT debug: one line per distinct draw state in the logged frame (Engine.cpp sets it)
         static std::set<std::tuple<uint64_t, uint32_t, uint32_t, const void*, uint32_t>> seen;
+        static uint64_t serial = ~uint64_t(0);
+        if (serial != gPortDrawLogSerial) { seen.clear(); serial = gPortDrawLogSerial; }
         const void* tex = mRdp->loaded_texture[mRdp->texture_tile[mRdp->first_tile_index].tmem_index].addr;
         auto key = std::make_tuple(cc_id, mRdp->other_mode_l, mRdp->other_mode_h, tex,
                                    ((uint32_t)mRdp->prim_color.r << 24) | (mRdp->prim_color.g << 16) | (mRdp->prim_color.b << 8) | mRdp->env_color.r);
@@ -3207,6 +3239,8 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
         if (comb->usedTextures[i]) {
             if (gPortDrawLog && i == 1) { // PORT-TRACE: draws that sample the second tile
                 static std::set<std::tuple<uint64_t, uint32_t, const void*>> seen1;
+                static uint64_t serial1 = ~uint64_t(0);
+                if (serial1 != gPortDrawLogSerial) { seen1.clear(); serial1 = gPortDrawLogSerial; }
                 const TmemRegion* r = TmemFind(mRdp->texture_tile[tile].tmem);
                 if (seen1.insert({ cc_id, mRdp->texture_tile[tile].tmem, r ? (const void*)r->raw : nullptr }).second) {
                     fprintf(stderr, "[tex1] cc=%016llx comb=%08x%08x tile%u tmem=%u fmt=%u siz=%u line=%u region=%s start=%u len=%u raw=%p tile0 tmem=%u v=(%.0f,%.0f)\n",
@@ -3386,6 +3420,8 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     mRapi->ShaderGetInfo(prg, &numInputs, usedTextures);
 
     struct GfxClipParameters clip_parameters = mRapi->GetClipParameters();
+    const RGBA* storageConstant = mShaderStack.empty() && !use_fog && !use_grayscale && !texture_edge && !invisible
+                                      ? OpaqueRgba16Constant(mRdp) : nullptr;
 
     for (int i = 0; i < 3; i++) {
         float z = v_arr[i]->z, w = v_arr[i]->w;
@@ -3562,9 +3598,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
                         break;
                 }
                 if (k == 0) {
-                    mBufVbo[mBufVboLen++] = color->r / 255.0f;
-                    mBufVbo[mBufVboLen++] = color->g / 255.0f;
-                    mBufVbo[mBufVboLen++] = color->b / 255.0f;
+                    const unsigned ceiling = color == storageConstant ? 248 : 255;
+                    mBufVbo[mBufVboLen++] = std::min<unsigned>(color->r, ceiling) / 255.0f;
+                    mBufVbo[mBufVboLen++] = std::min<unsigned>(color->g, ceiling) / 255.0f;
+                    mBufVbo[mBufVboLen++] = std::min<unsigned>(color->b, ceiling) / 255.0f;
                 } else {
                     if (use_fog && !use_blend_color && !fog_by_fog_alpha && color == &v_arr[i]->color) {
                         // Standard fog stores its factor in shade alpha. Constant-alpha
@@ -4797,6 +4834,8 @@ void Interpreter::GfxDpSetColorImage(uint32_t format, uint32_t size, uint32_t wi
     bool mainFbSelected = false;
     if (PortTexLog() || gPortDrawLog) fprintf(stderr, "[cimg] fmt=%u siz=%u w=%u addr=%p\n", format, size, width, address);
     mRdp->color_image_address = address;
+    mRdp->color_image_format = format;
+    mRdp->color_image_size = size;
     uint32_t pixelWidth = width + 1; // the field holds width - 1
     sColorImageWidth = pixelWidth;
     sColorImageSiz = size;
