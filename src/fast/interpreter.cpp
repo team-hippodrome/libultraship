@@ -2730,10 +2730,10 @@ static unsigned TextureCoordinatePrecisionMode(unsigned shift, unsigned origin, 
 // The first blender is an exact identity, so the remaining operation is the
 // standard forced final blend. Coverage follows the backend's existing mask;
 // each visible fragment still writes coverage alpha one, including alpha zero.
-static bool Rgba16BlendStoreEligible(const RDP* rdp, bool mainFramebuffer,
+static bool Rgba16BlendStoreEligible(const RDP* rdp, bool mainFramebuffer, unsigned msaaLevel,
                                     bool customShader, bool invisible, bool disabled,
                                     const char* backend) {
-    return mainFramebuffer && !customShader && !invisible && !disabled &&
+    return mainFramebuffer && msaaLevel == 1 && !customShader && !invisible && !disabled &&
            strcmp(backend, "Metal") == 0 &&
            rdp->color_image_format == G_IM_FMT_RGBA && rdp->color_image_size == G_IM_SIZ_16b &&
            (rdp->other_mode_h & (3u << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE &&
@@ -3250,7 +3250,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     // Guest RGBA16 blend precision on supported Apple Metal main targets.
     // Other targets retain the existing renderer; the opt-out is diagnostic.
     static const bool no_rgba16_store = getenv("PORT_NO_RGBA16_BLEND_STORE") != nullptr;
-    if (Rgba16BlendStoreEligible(mRdp, !mFbActive, !mShaderStack.empty(), invisible,
+    if (Rgba16BlendStoreEligible(mRdp, !mFbActive, mMsaaLevel, !mShaderStack.empty(), invisible,
                                 no_rgba16_store, mRapi->GetName())) {
         cc_options |= SHADER_OPT(RGBA16_BLEND_STORE);
         cc_options |= uint64_t((mRdp->other_mode_h >> 6) & 3u)

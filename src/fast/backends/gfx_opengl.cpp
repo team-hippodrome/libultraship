@@ -97,10 +97,12 @@ static void VertexArraySetAttribs(ShaderProgram* prg) {
 void GfxRenderingAPIOGL::SetUniforms(ShaderProgram* prg) const {
     glUniform1i(prg->frameCountLocation, mFrameCount);
     glUniform1f(prg->noiseScaleLocation, mCurrentNoiseScale);
-    glUniform1f(prg->framebufferHeightLocation, (float)mFrameBuffers[mCurrentFrameBuffer].height);
 }
 
 void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+    glUniform1f(mCurrentShaderProgram->noiseScaleLocation, mCurrentNoiseScale);
+    glUniform1f(mCurrentShaderProgram->framebufferHeightLocation,
+                (float)mFrameBuffers[mCurrentFrameBuffer].height);
     glUniform1f(mCurrentShaderProgram->prim_depth_location, mCurrentPrimDepth);
 
     if (mCurrentShaderProgram->usedTextures[0] || mCurrentShaderProgram->usedTextures[1]) {

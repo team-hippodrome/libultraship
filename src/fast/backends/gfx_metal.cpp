@@ -372,6 +372,12 @@ void GfxRenderingAPIMetal::ClearShaderCache() {
     }
 }
 
+// The store option is generated only for a single-sampled main target. Warm-up
+// may request another window sample count, but must preserve that key's meaning.
+static uint32_t ShaderBuildSampleCount(const CCFeatures& features, uint32_t requested) {
+    return features.opt_rgba16_blend_store ? 1 : requested;
+}
+
 // PORT: one program's library, descriptor and pipeline, built on any thread (the render thread, or a warm-up worker)
 GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t shader_id0, uint64_t shader_id1,
                                                                     bool three_point, bool srgb, uint32_t msaa_level) {
@@ -379,6 +385,7 @@ GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t sha
     static std::mutex sSourceMutex;
     CCFeatures cc_features;
     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
+    msaa_level = ShaderBuildSampleCount(cc_features, msaa_level);
     if (cc_features.opt_rgba16_blend_store && getenv("PORT_TRACE_RGBA16_STORE")) {
         fprintf(stderr, "[rgba16-store] Apple=%d srgb=%d samples=%u id1=%016llx\n",
                 mDevice->supportsFamily(MTL::GPUFamilyApple2), srgb, msaa_level,
@@ -516,7 +523,7 @@ struct ShaderProgram* GfxRenderingAPIMetal::CreateAndLoadNewShader(uint64_t shad
     prg->numFloats = built.numFloats;
     prg->pipeline_descriptor = built.descriptor;
     prg->pipeline_state_variants[built.msaaLevel] = built.pipeline;
-    PipelineFor(prg, mFramebuffers[0].mMsaaLevel);
+    PipelineFor(prg, cc_features.opt_rgba16_blend_store ? built.msaaLevel : mFramebuffers[0].mMsaaLevel);
 
     LoadShader((struct ShaderProgram*)prg);
 
