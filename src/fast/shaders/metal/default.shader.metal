@@ -168,6 +168,13 @@ float random(float3 value) {
     return fract(sin(random) * 143758.5453);
 }
 
+// The RDP color combiner reads an eight-value signed 9-bit noise input.
+// Alpha compare keeps the ordinary uniform random value instead.
+float n64_noise(float r) {
+    float v = floor(r * 8.0) * 64.0 + 32.0;
+    return (v >= 384.0 ? v - 512.0 : v) / 255.0;
+}
+
 fragment FragOut fragmentShader(
     ProjectedVertex inW [[stage_in]],
     constant FrameUniforms &frameUniforms [[buffer(0)]],
@@ -308,6 +315,13 @@ fragment FragOut fragmentShader(
         @end
         @if(o_invisible)
             texel.w = 0.0;
+        @end
+        // Compose both forced standard RDP blends with their 5-bit factors.
+        @if(o_blend_alpha_twice)
+            float blend_alpha8 = floor(texel.w * 255.0 + 0.5);
+            float blend_weight = floor(blend_alpha8 / 8.0) / 32.0;
+            // The final RDP blender bypasses an opaque standard blend; the first never does.
+            texel.w = blend_weight * (blend_alpha8 >= 255.0 ? 1.0 : blend_weight);
         @end
         // PORT: an N64 colour image's alpha bit is pixel coverage: every pixel a primitive draws (not discarded by
         // the alpha compare) reads as present afterwards, whatever its blend alpha (striped signs with transparent

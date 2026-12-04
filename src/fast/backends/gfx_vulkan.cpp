@@ -216,6 +216,7 @@ std::string GfxRenderingAPIVK::BuildShaderSource(const CCFeatures& ccFeatures, b
         { "o_noise", ccFeatures.opt_noise },
         { "o_2cyc", ccFeatures.opt_2cyc },
         { "o_alpha_threshold", ccFeatures.opt_alpha_threshold },
+        { "o_blend_alpha_twice", ccFeatures.opt_blend_alpha_twice },
         { "o_invisible", ccFeatures.opt_invisible },
         { "o_grayscale", ccFeatures.opt_grayscale },
         { "o_prim_depth", ccFeatures.opt_prim_depth },

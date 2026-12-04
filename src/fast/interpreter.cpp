@@ -3156,10 +3156,18 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
         cc_options |= SHADER_OPT(PRIM_DEPTH);
     }
 
+    // The first blender's result is CLR_IN for the second blender. When both
+    // forced stages alpha-blend against memory, their effective source alpha
+    // is alpha squared; a single GPU blend otherwise over-tints these draws.
+    if (use_2cyc && (mRdp->other_mode_l & FORCE_BL) &&
+        (mRdp->other_mode_l & 0xFFFF0000u) == 0x00500000u) {
+        cc_options |= SHADER_OPT(BLEND_ALPHA_TWICE);
+    }
+
     if (!mShaderStack.empty()) {
-        cc_options |= (mShaderStack.top() << SHADER_ID_SHIFT);
+        cc_options |= (uint64_t(mShaderStack.top()) & 0xFFFFu) << SHADER_ID_SHIFT;
     } else {
-        cc_options |= -1 << SHADER_ID_SHIFT;
+        cc_options |= uint64_t(0xFFFFu) << SHADER_ID_SHIFT;
     }
 
     if (mRdp->loaded_texture[0].masked) {
@@ -3175,7 +3183,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
         cc_options |= SHADER_OPT(TEXEL1_BLEND);
     }
 
-    ColorCombinerKey key;
+    ColorCombinerKey key{};
     key.combine_mode = combine_mode;
     key.options = cc_options;
 
@@ -3558,9 +3566,10 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
                     mBufVbo[mBufVboLen++] = color->g / 255.0f;
                     mBufVbo[mBufVboLen++] = color->b / 255.0f;
                 } else {
-                    if (use_fog && !use_blend_color && color == &v_arr[i]->color) {
-                        // Shade alpha is 100% for standard fog, blend color mode preserves
-                        // it since fog alpha is the blend factor
+                    if (use_fog && !use_blend_color && !fog_by_fog_alpha && color == &v_arr[i]->color) {
+                        // Standard fog stores its factor in shade alpha. Constant-alpha
+                        // fog uses the fog register instead, leaving shade alpha available
+                        // for translucent geometry such as reflected scenery.
                         mBufVbo[mBufVboLen++] = 1.0f;
                     } else {
                         mBufVbo[mBufVboLen++] = color->a / 255.0f;
@@ -8269,6 +8278,7 @@ void gfx_cc_get_features(uint64_t shader_id0, uint64_t shader_id1, struct CCFeat
     cc_features->opt_invisible = (shader_id1 & SHADER_OPT(INVISIBLE)) != 0;
     cc_features->opt_grayscale = (shader_id1 & SHADER_OPT(GRAYSCALE)) != 0;
     cc_features->opt_prim_depth = (shader_id1 & SHADER_OPT(PRIM_DEPTH)) != 0;
+    cc_features->opt_blend_alpha_twice = (shader_id1 & SHADER_OPT(BLEND_ALPHA_TWICE)) != 0;
 
     cc_features->clamp[0][0] = shader_id1 & SHADER_OPT(TEXEL0_CLAMP_S);
     cc_features->clamp[0][1] = shader_id1 & SHADER_OPT(TEXEL0_CLAMP_T);

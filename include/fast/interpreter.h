@@ -88,10 +88,11 @@ enum class ShaderOpts {
     TEXEL1_BLEND,
     PRIM_DEPTH,
     PRISM_SHADER, // 16-bit width
+    BLEND_ALPHA_TWICE = 33, // bits 17..32 hold the Prism shader ID
     MAX
 };
 
-#define SHADER_OPT(opt) ((uint64_t)(1 << static_cast<int>(ShaderOpts::opt)))
+#define SHADER_OPT(opt) (uint64_t(1) << static_cast<int>(ShaderOpts::opt))
 #endif
 
 struct ColorCombinerKey {
@@ -120,6 +121,7 @@ struct CCFeatures {
     bool opt_invisible;
     bool opt_grayscale;
     bool opt_prim_depth;
+    bool opt_blend_alpha_twice;
     bool usedTextures[2];
     bool used_masks[2];
     bool used_blend[2];
@@ -144,7 +146,7 @@ class Fast3dWindow;
 
 constexpr size_t MAX_SEGMENT_POINTERS = 16;
 constexpr size_t SHADER_ID_SHIFT = 17;
-constexpr int16_t ShaderIdUnmask(int id) {
+constexpr int16_t ShaderIdUnmask(uint64_t id) {
     return (id >> SHADER_ID_SHIFT) & 0xFFFF;
 }
 

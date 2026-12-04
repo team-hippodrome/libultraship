@@ -76,6 +76,15 @@ float random(in float3 value) {
     return frac(sin(random) * 143758.5453);
 }
 
+// PORT: the colour combiner's NOISE input as the RDP makes it: ((rand & 7) << 6) | 0x20, read as a 9-bit
+// input (32, 96, 160, 224, 288, 352, then -96 and -32, of 255). Its mean is about 0.5, but the two values
+// over 255 wrap to negative ones when the next cycle multiplies by them (powder and mist effects:
+// (PRIM - ENV) * COMBINED + ENV stays close to ENV), so a uniform [0, 1) noise came out far too light.
+float n64_noise(float r) {
+    float v = floor(r * 8.0) * 64.0 + 32.0;
+    return (v >= 384.0 ? v - 512.0 : v) / 255.0;
+}
+
 // 3 point texture filtering
 // Original author: ArthurCarvalho
 // Based on GLSL implementation by twinaphex, mupen64plus-libretro project.
@@ -344,6 +353,13 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
         @end
         @if(o_invisible)
             texel.a = 0.0;
+        @end
+        // Compose both forced standard RDP blends with their 5-bit factors.
+        @if(o_blend_alpha_twice)
+            float blend_alpha8 = floor(texel.a * 255.0 + 0.5);
+            float blend_weight = floor(blend_alpha8 / 8.0) / 32.0;
+            // The final RDP blender bypasses an opaque standard blend; the first never does.
+            texel.a = blend_weight * (blend_alpha8 >= 255.0 ? 1.0 : blend_weight);
         @end
     @end
 

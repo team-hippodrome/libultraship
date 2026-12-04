@@ -1487,6 +1487,7 @@ void GfxRenderingAPIDX11::SetSrgbMode() {
 
 // random() is already in [0, 1), like the RDP's noise (PORT: was mapped again as if it were in [-1, 1])
 #define RAND_NOISE "random(float3(floor(screenSpace.xy * noise_scale), noise_frame))"
+#define N64_NOISE "n64_noise(" RAND_NOISE ")"
 
 static const char* prism_shader_item_to_str(uint32_t item, bool with_alpha, bool only_alpha, bool inputs_have_alpha,
                                             bool first_cycle, bool hint_single_element) {
@@ -1534,8 +1535,7 @@ static const char* prism_shader_item_to_str(uint32_t item, bool with_alpha, bool
                                            : (with_alpha ? "float4(texel.a, texel.a, texel.a, texel.a)"
                                                          : "float3(texel.a, texel.a, texel.a)");
             case SHADER_NOISE:
-                return with_alpha ? "float4(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")"
-                                  : "float3(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")";
+                return with_alpha ? "float4(" N64_NOISE ".xxx, " RAND_NOISE ")" : "float3(" N64_NOISE ".xxx)";
         }
     } else {
         switch (item) {
@@ -1670,6 +1670,7 @@ std::string gfx_direct3d_common_build_shader(size_t& numFloats, const CCFeatures
         { "o_noise", cc_features.opt_noise },
         { "o_2cyc", cc_features.opt_2cyc },
         { "o_alpha_threshold", cc_features.opt_alpha_threshold },
+        { "o_blend_alpha_twice", cc_features.opt_blend_alpha_twice },
         { "o_invisible", cc_features.opt_invisible },
         { "o_grayscale", cc_features.opt_grayscale },
         { "o_prim_depth", cc_features.opt_prim_depth },
