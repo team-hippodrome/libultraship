@@ -98,6 +98,7 @@ struct TmemRegion {
     // The swap is undone when a tile first reads the region, once its line length is known (OddRowsUnswap).
     bool oddRowsSwapped = false;
     uint32_t unswappedLineBytes = 0; // the line length the odd rows were unswapped for (0: not yet)
+    bool unswappedWide = false;      // they were unswapped as 32-bit texels
 };
 static std::list<TmemRegion> sTmemRegions;
 static void TmemForget(uint32_t start, uint32_t len) {
@@ -234,27 +235,31 @@ static const uint8_t* TmemLoad(uint32_t tmemWord, const uint8_t* src, uint32_t l
 }
 // Swaps the two 32-bit words of every 64-bit TMEM word in the odd rows (lineBytes apart) of data: the RDP's read
 // address XOR on odd rows (4-bit to 16-bit texels).
-static void OddRowsSwap(std::vector<uint8_t>& data, uint32_t lineBytes) {
-    for (size_t row = lineBytes; row + lineBytes <= data.size(); row += 2 * (size_t)lineBytes) {
-        for (size_t k = 0; k + 8 <= lineBytes; k += 8) {
+// 32-bit texels are split between the two TMEM halves, so a tile's line covers half a row of the image and the
+// swap exchanges the two 8-byte halves of every 16-byte group (two texel pairs) instead.
+static void OddRowsSwap(std::vector<uint8_t>& data, uint32_t rowBytes, uint32_t half) {
+    for (size_t row = rowBytes; row + rowBytes <= data.size(); row += 2 * (size_t)rowBytes) {
+        for (size_t k = 0; k + 2 * half <= rowBytes; k += 2 * half) {
             uint8_t* w = data.data() + row + k;
-            uint8_t t[4];
-            memcpy(t, w, 4);
-            memcpy(w, w + 4, 4);
-            memcpy(w + 4, t, 4);
+            uint8_t t[8];
+            memcpy(t, w, half);
+            memcpy(w, w + half, half);
+            memcpy(w + half, t, half);
         }
     }
 }
 static void OddRowsUnswap(TmemRegion* r, uint32_t lineBytes, uint8_t siz) {
-    if (!r->oddRowsSwapped || lineBytes == 0 || lineBytes % 8 != 0 || siz == G_IM_SIZ_32b ||
-        r->unswappedLineBytes == lineBytes) {
+    if (!r->oddRowsSwapped || lineBytes == 0 || lineBytes % 8 != 0 ||
+        (r->unswappedLineBytes == lineBytes && r->unswappedWide == (siz == G_IM_SIZ_32b))) {
         return;
     }
-    if (r->unswappedLineBytes != 0) {
-        OddRowsSwap(r->data, r->unswappedLineBytes); // undo the earlier line length's unswap
+    const bool wide = siz == G_IM_SIZ_32b;
+    if (r->unswappedLineBytes != 0) { // undo the earlier line length's unswap
+        OddRowsSwap(r->data, r->unswappedWide ? 2 * r->unswappedLineBytes : r->unswappedLineBytes, r->unswappedWide ? 8 : 4);
     }
-    OddRowsSwap(r->data, lineBytes);
+    OddRowsSwap(r->data, wide ? 2 * lineBytes : lineBytes, wide ? 8 : 4);
     r->unswappedLineBytes = lineBytes;
+    r->unswappedWide = wide;
 }
 static TmemRegion* TmemFindMutable(uint32_t tmemWord) {
     uint32_t a = tmemWord * 8;
