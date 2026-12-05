@@ -172,13 +172,6 @@ float random(float3 value) {
     return fract(sin(random) * 143758.5453);
 }
 
-// The RDP color combiner reads an eight-value signed 9-bit noise input.
-// Alpha compare keeps the ordinary uniform random value instead.
-float n64_noise(float r) {
-    float v = floor(r * 8.0) * 64.0 + 32.0;
-    return (v >= 384.0 ? v - 512.0 : v) / 255.0;
-}
-
 fragment FragOut fragmentShader(
     ProjectedVertex inW [[stage_in]],
     constant FrameUniforms &frameUniforms [[buffer(0)]],

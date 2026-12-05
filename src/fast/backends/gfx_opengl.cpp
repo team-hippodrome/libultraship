@@ -141,7 +141,6 @@ void GfxRenderingAPIOGL::LoadShader(ShaderProgram* new_prg) {
 
 // random() is already in [0, 1), like the RDP's noise (PORT: was mapped again as if it were in [-1, 1])
 #define RAND_NOISE "random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count)))"
-#define N64_NOISE "n64_noise(" RAND_NOISE ")"
 
 static const char* shader_item_to_str(uint32_t item, bool with_alpha, bool only_alpha, bool inputs_have_alpha,
                                       bool first_cycle, bool hint_single_element) {
@@ -188,7 +187,8 @@ static const char* shader_item_to_str(uint32_t item, bool with_alpha, bool only_
                                            : (with_alpha ? "vec4(texel.a, texel.a, texel.a, texel.a)"
                                                          : "vec3(texel.a, texel.a, texel.a)");
             case SHADER_NOISE:
-                return with_alpha ? "vec4(vec3(" N64_NOISE "), " RAND_NOISE ")" : "vec3(" N64_NOISE ")";
+                return with_alpha ? "vec4(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")"
+                                  : "vec3(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")";
         }
     } else {
         switch (item) {
