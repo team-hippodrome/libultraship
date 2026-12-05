@@ -100,6 +100,9 @@ void GfxRenderingAPIOGL::SetUniforms(ShaderProgram* prg) const {
 }
 
 void GfxRenderingAPIOGL::SetPerDrawUniforms() {
+    glUniform1f(mCurrentShaderProgram->noiseScaleLocation, mCurrentNoiseScale);
+    glUniform1f(mCurrentShaderProgram->framebufferHeightLocation,
+                (float)mFrameBuffers[mCurrentFrameBuffer].height);
     glUniform1f(mCurrentShaderProgram->prim_depth_location, mCurrentPrimDepth);
 
     if (mCurrentShaderProgram->usedTextures[0] || mCurrentShaderProgram->usedTextures[1]) {
@@ -138,6 +141,7 @@ void GfxRenderingAPIOGL::LoadShader(ShaderProgram* new_prg) {
 
 // random() is already in [0, 1), like the RDP's noise (PORT: was mapped again as if it were in [-1, 1])
 #define RAND_NOISE "random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count)))"
+#define N64_NOISE "n64_noise(" RAND_NOISE ")"
 
 static const char* shader_item_to_str(uint32_t item, bool with_alpha, bool only_alpha, bool inputs_have_alpha,
                                       bool first_cycle, bool hint_single_element) {
@@ -184,8 +188,7 @@ static const char* shader_item_to_str(uint32_t item, bool with_alpha, bool only_
                                            : (with_alpha ? "vec4(texel.a, texel.a, texel.a, texel.a)"
                                                          : "vec3(texel.a, texel.a, texel.a)");
             case SHADER_NOISE:
-                return with_alpha ? "vec4(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")"
-                                  : "vec3(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")";
+                return with_alpha ? "vec4(vec3(" N64_NOISE "), " RAND_NOISE ")" : "vec3(" N64_NOISE ")";
         }
     } else {
         switch (item) {
@@ -318,6 +321,12 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "o_noise", cc_features.opt_noise },
         { "o_2cyc", cc_features.opt_2cyc },
         { "o_alpha_threshold", cc_features.opt_alpha_threshold },
+        { "o_blend_alpha_twice", cc_features.opt_blend_alpha_twice },
+        { "o_standard_blend_alpha_5bit", cc_features.opt_standard_blend_alpha_5bit },
+        { "o_standard_alpha_dither_pattern", (cc_features.standard_blend_alpha_dither & 3) < 2 },
+        { "o_standard_alpha_dither_noise", (cc_features.standard_blend_alpha_dither & 3) == 2 },
+        { "o_standard_alpha_dither_invert", (cc_features.standard_blend_alpha_dither & 3) == 1 },
+        { "o_standard_alpha_dither_bayer", (cc_features.standard_blend_alpha_dither & 4) != 0 },
         { "o_invisible", cc_features.opt_invisible },
         { "o_grayscale", cc_features.opt_grayscale },
         { "o_prim_depth", cc_features.opt_prim_depth },
@@ -325,6 +334,7 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "o_masks", M_ARRAY(cc_features.used_masks, bool, 2) },
         { "o_blend", M_ARRAY(cc_features.used_blend, bool, 2) },
         { "o_clamp", M_ARRAY(cc_features.clamp, bool, 2, 2) },
+        { "o_tex_coord_precision", M_ARRAY(cc_features.tex_coord_precision, int, 2, 2) },
         { "o_inputs", cc_features.numInputs },
         { "o_do_mix", M_ARRAY(cc_features.do_mix, bool, 2, 2) },
         { "o_do_single", M_ARRAY(cc_features.do_single, bool, 2, 2) },
@@ -439,6 +449,7 @@ static std::string BuildVsShader(const CCFeatures& cc_features) {
     prism::ContextItems mContext = { { "VERTEX_SHADER", true },
                                      { "o_textures", M_ARRAY(cc_features.usedTextures, bool, 2) },
                                      { "o_clamp", M_ARRAY(cc_features.clamp, bool, 2, 2) },
+        { "o_tex_coord_precision", M_ARRAY(cc_features.tex_coord_precision, int, 2, 2) },
                                      { "o_fog", cc_features.opt_fog },
                                      { "o_grayscale", cc_features.opt_grayscale },
                                      { "o_alpha", cc_features.opt_alpha },
@@ -677,6 +688,7 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
 
     prg->frameCountLocation = glGetUniformLocation(shader_program, "frame_count");
     prg->noiseScaleLocation = glGetUniformLocation(shader_program, "noise_scale");
+    prg->framebufferHeightLocation = glGetUniformLocation(shader_program, "framebuffer_height");
     prg->prim_depth_location = glGetUniformLocation(shader_program, "prim_depth");
     prg->texture_width_location = glGetUniformLocation(shader_program, "texture_width");
     prg->texture_height_location = glGetUniformLocation(shader_program, "texture_height");

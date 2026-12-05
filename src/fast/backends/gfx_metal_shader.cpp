@@ -31,6 +31,7 @@ void gfx_metal_shader_set_resource_manager(std::shared_ptr<Ship::ResourceManager
 
 // random() is already in [0, 1), like the RDP's noise (PORT: was mapped again as if it were in [-1, 1])
 #define RAND_NOISE "random(float3(floor(in.position.xy * frameUniforms.noiseScale), float(frameUniforms.frameCount)))"
+#define N64_NOISE "n64_noise(" RAND_NOISE ")"
 
 static const char* p_shader_item_to_str(uint32_t item, bool with_alpha, bool only_alpha, bool inputs_have_alpha,
                                         bool first_cycle, bool hint_single_element) {
@@ -77,8 +78,7 @@ static const char* p_shader_item_to_str(uint32_t item, bool with_alpha, bool onl
                                            : (with_alpha ? "float4(texel.w, texel.w, texel.w, texel.w)"
                                                          : "float3(texel.w, texel.w, texel.w)");
             case SHADER_NOISE:
-                return with_alpha ? "float4(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")"
-                                  : "float3(" RAND_NOISE ", " RAND_NOISE ", " RAND_NOISE ")";
+                return with_alpha ? "float4(float3(" N64_NOISE "), " RAND_NOISE ")" : "float3(" N64_NOISE ")";
         }
     } else {
         switch (item) {
@@ -243,6 +243,17 @@ MTL::VertexDescriptor* gfx_metal_build_shader(std::string& result, size_t& numFl
         { "o_noise", cc_features.opt_noise },
         { "o_2cyc", cc_features.opt_2cyc },
         { "o_alpha_threshold", cc_features.opt_alpha_threshold },
+        { "o_blend_alpha_twice", cc_features.opt_blend_alpha_twice },
+        { "o_standard_blend_alpha_5bit", cc_features.opt_standard_blend_alpha_5bit },
+        { "o_rgba16_blend_store", cc_features.opt_rgba16_blend_store },
+        { "o_rgba16_dither_pattern", cc_features.rgba16_blend_store_rgb_dither < 2 },
+        { "o_rgba16_dither_bayer", cc_features.rgba16_blend_store_rgb_dither == 1 },
+        { "o_rgba16_dither_noise", cc_features.rgba16_blend_store_rgb_dither == 2 },
+        { "o_rgba16_dither_enabled", cc_features.rgba16_blend_store_rgb_dither != 3 },
+        { "o_standard_alpha_dither_pattern", (cc_features.standard_blend_alpha_dither & 3) < 2 },
+        { "o_standard_alpha_dither_noise", (cc_features.standard_blend_alpha_dither & 3) == 2 },
+        { "o_standard_alpha_dither_invert", (cc_features.standard_blend_alpha_dither & 3) == 1 },
+        { "o_standard_alpha_dither_bayer", (cc_features.standard_blend_alpha_dither & 4) != 0 },
         { "o_invisible", cc_features.opt_invisible },
         { "o_grayscale", cc_features.opt_grayscale },
         { "o_prim_depth", cc_features.opt_prim_depth },
@@ -250,6 +261,7 @@ MTL::VertexDescriptor* gfx_metal_build_shader(std::string& result, size_t& numFl
         { "o_masks", M_ARRAY(cc_features.used_masks, bool, 2) },
         { "o_blend", M_ARRAY(cc_features.used_blend, bool, 2) },
         { "o_clamp", M_ARRAY(cc_features.clamp, bool, 2, 2) },
+        { "o_tex_coord_precision", M_ARRAY(cc_features.tex_coord_precision, int, 2, 2) },
         { "o_inputs", cc_features.numInputs },
         { "o_do_mix", M_ARRAY(cc_features.do_mix, bool, 2, 2) },
         { "o_do_single", M_ARRAY(cc_features.do_single, bool, 2, 2) },

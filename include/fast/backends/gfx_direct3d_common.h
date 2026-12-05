@@ -219,7 +219,7 @@ class GfxRenderingAPIDX11 final : public GfxRenderingAPI {
     PerDrawCB mPerDrawCbData = {};
     PerPrimDepthCB mPerPrimDepthCbData = {};
 
-    std::map<std::pair<uint64_t, uint32_t>, struct ShaderProgramD3D11> mShaderProgramPool;
+    std::map<std::pair<uint64_t, uint64_t>, struct ShaderProgramD3D11> mShaderProgramPool;
 
     std::vector<struct TextureData> mTextures;
     int mCurrentTile = 0;

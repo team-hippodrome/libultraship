@@ -76,6 +76,15 @@ float random(in float3 value) {
     return frac(sin(random) * 143758.5453);
 }
 
+// PORT: the colour combiner's NOISE input as the RDP makes it: ((rand & 7) << 6) | 0x20, read as a 9-bit
+// input (32, 96, 160, 224, 288, 352, then -96 and -32, of 255). Its mean is about 0.5, but the two values
+// over 255 wrap to negative ones when the next cycle multiplies by them (powder and mist effects:
+// (PRIM - ENV) * COMBINED + ENV stays close to ENV), so a uniform [0, 1) noise came out far too light.
+float n64_noise(float r) {
+    float v = floor(r * 8.0) * 64.0 + 32.0;
+    return (v >= 384.0 ? v - 512.0 : v) / 255.0;
+}
+
 // 3 point texture filtering
 // Original author: ArthurCarvalho
 // Based on GLSL implementation by twinaphex, mupen64plus-libretro project.
@@ -212,6 +221,21 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
     @for(i in 0..2)
         @if(o_textures[i])
             float2 tc@{i} = input.uv@{i};
+            float2 uvQuantTexSize@{i} = float2(textures[@{i}].width, textures[@{i}].height);
+            // RDP S10.5 is quantized before a tile left shift amplifies it.
+            @for(j in 0..2)
+                @if(!(o_tex_coord_precision[i][j] == 0))
+                    @{mode = o_tex_coord_precision[i][j]}
+                    @{code = mode - (8 * (mode / 8))}
+                    float uvStep@{(i * 2) + j} = exp2(1.0 - float(@{code}));
+                    float uvPhase@{(i * 2) + j} = float(@{mode / 8}) * 0.25;
+                    @if(j == 0)
+                        tc@{i}.x = (floor((tc@{i}.x * uvQuantTexSize@{i}.x - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / uvQuantTexSize@{i}.x;
+                    @else
+                        tc@{i}.y = (floor((tc@{i}.y * uvQuantTexSize@{i}.y - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / uvQuantTexSize@{i}.y;
+                    @end
+                @end
+            @end
             @{s = o_clamp[i][0]}
             @{t = o_clamp[i][1]}
             @if(s || t)
@@ -344,6 +368,35 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
         @end
         @if(o_invisible)
             texel.a = 0.0;
+        @end
+        // Compose both forced standard RDP blends with their 5-bit factors.
+        @if(o_blend_alpha_twice)
+            float blend_alpha8 = floor(texel.a * 255.0 + 0.5);
+            float blend_weight = floor(blend_alpha8 / 8.0) / 32.0;
+            // The final RDP blender bypasses an opaque standard blend; the first never does.
+            texel.a = blend_weight * (blend_alpha8 >= 255.0 ? 1.0 : blend_weight);
+        @end
+        // A final forced standard blend uses 5-bit factors; opaque alpha bypasses it.
+        @if(o_standard_blend_alpha_5bit)
+            float final_alpha8 = floor(texel.a * 255.0 + 0.5);
+            float final_alpha_dither = 0.0;
+            @if(o_standard_alpha_dither_pattern)
+                int2 blend_pixel = int2(floor(screenSpace.xy * noise_scale));
+                @if(o_standard_alpha_dither_bayer)
+                    const int blend_dither_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
+                @else
+                    const int blend_dither_matrix[16] = {0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0};
+                @end
+                final_alpha_dither = float(blend_dither_matrix[(blend_pixel.y & 3) * 4 + (blend_pixel.x & 3)]);
+                @if(o_standard_alpha_dither_invert)
+                    final_alpha_dither = 7.0 - final_alpha_dither;
+                @end
+            @end
+            @if(o_standard_alpha_dither_noise)
+                final_alpha_dither = floor(random(float3(floor(screenSpace.xy * noise_scale), float(noise_frame))) * 8.0);
+            @end
+            final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
+            texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
         @end
     @end
 

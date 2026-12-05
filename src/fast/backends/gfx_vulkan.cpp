@@ -17,6 +17,7 @@
 //
 #ifdef ENABLE_VULKAN
 
+#include "fast/shader_options.h"
 #include "fast/backends/gfx_vulkan.h"
 #include "fast/backends/resize_keep.h"
 
@@ -216,6 +217,12 @@ std::string GfxRenderingAPIVK::BuildShaderSource(const CCFeatures& ccFeatures, b
         { "o_noise", ccFeatures.opt_noise },
         { "o_2cyc", ccFeatures.opt_2cyc },
         { "o_alpha_threshold", ccFeatures.opt_alpha_threshold },
+        { "o_blend_alpha_twice", ccFeatures.opt_blend_alpha_twice },
+        { "o_standard_blend_alpha_5bit", ccFeatures.opt_standard_blend_alpha_5bit },
+        { "o_standard_alpha_dither_pattern", (ccFeatures.standard_blend_alpha_dither & 3) < 2 },
+        { "o_standard_alpha_dither_noise", (ccFeatures.standard_blend_alpha_dither & 3) == 2 },
+        { "o_standard_alpha_dither_invert", (ccFeatures.standard_blend_alpha_dither & 3) == 1 },
+        { "o_standard_alpha_dither_bayer", (ccFeatures.standard_blend_alpha_dither & 4) != 0 },
         { "o_invisible", ccFeatures.opt_invisible },
         { "o_grayscale", ccFeatures.opt_grayscale },
         { "o_prim_depth", ccFeatures.opt_prim_depth },
@@ -223,6 +230,7 @@ std::string GfxRenderingAPIVK::BuildShaderSource(const CCFeatures& ccFeatures, b
         { "o_masks", M_ARRAY(ccFeatures.used_masks, bool, 2) },
         { "o_blend", M_ARRAY(ccFeatures.used_blend, bool, 2) },
         { "o_clamp", M_ARRAY(ccFeatures.clamp, bool, 2, 2) },
+        { "o_tex_coord_precision", M_ARRAY(ccFeatures.tex_coord_precision, int, 2, 2) },
         { "o_inputs", ccFeatures.numInputs },
         { "loc_tex", M_ARRAY(sLocTex, int, 2) },
         { "loc_clamp", M_ARRAY(sLocClamp, int, 2, 2) },
@@ -1268,6 +1276,7 @@ GfxRenderingAPIVK::~GfxRenderingAPIVK() {
 // pipeline was drawn with, which follows the setting of that run, so a recipe recorded with 4x still serves a player
 // with 2x (PORT, 2026-11: an HD 520 with 2x MSAA matched none of the shipped 1x pipelines and stalled 40-60 ms on each).
 void GfxRenderingAPIVK::AddPipelineRecipe(uint64_t shaderId0, uint64_t shaderId1, uint32_t state) {
+    shaderId1 = NormalizeLegacyShaderOptions(shaderId1);
     auto& states = mPipelineList[{ shaderId0, shaderId1 }];
     if (std::find(states.begin(), states.end(), state) == states.end()) {
         states.push_back(state);
@@ -1276,6 +1285,7 @@ void GfxRenderingAPIVK::AddPipelineRecipe(uint64_t shaderId0, uint64_t shaderId1
 
 // a state from vulkan_pipelines.txt: 1x may have been the setting (the game's buffers) or a single-sampled buffer
 void GfxRenderingAPIVK::AddRecordedPipeline(uint64_t shaderId0, uint64_t shaderId1, uint32_t key) {
+    shaderId1 = NormalizeLegacyShaderOptions(shaderId1);
     mKnownPipelines.insert({ shaderId0, shaderId1, key });
     AddPipelineRecipe(shaderId0, shaderId1, key & ~15u);
     if ((key & 15) == 1) {
@@ -1450,10 +1460,11 @@ bool GfxRenderingAPIVK::PrebuildShadersAsync(const std::vector<std::pair<uint64_
         queued.insert(key);
     }
     auto add = [&](const std::pair<uint64_t, uint64_t>& key) {
-        if (queued.insert(key).second) {
-            auto it = mPipelineList.find(key);
+        const auto canonical = std::make_pair(key.first, NormalizeLegacyShaderOptions(key.second));
+        if (queued.insert(canonical).second) {
+            auto it = mPipelineList.find(canonical);
             mPrebuildQueue.push_back(
-                { key, it != mPipelineList.end() ? WarmPipelineSlots(it->second) : std::vector<uint32_t>{} });
+                { canonical, it != mPipelineList.end() ? WarmPipelineSlots(it->second) : std::vector<uint32_t>{} });
         }
     };
     for (const auto& key : ids) {
