@@ -11,6 +11,7 @@ LUS uses an asset loading system where data is stored separately from the execut
 - [Porting Guide](https://kenix3.github.io/libultraship/PORTING.html) - How to port an N64 game to PC using LUS
 - [Scripting Guide](https://kenix3.github.io/libultraship/SCRIPTING.html) - Writing and packaging C mods
 - [Fast3D Renderer](https://kenix3.github.io/libultraship/fast-renderer.html) - Overview of the display-list renderer
+- [Known Differences](docs/KNOWN-DIFFERENCES.md) - Where this fork still draws differently from the N64, and why
 - [API Reference](https://kenix3.github.io/libultraship/api/) - Doxygen-generated API documentation
 
 ## Contributing

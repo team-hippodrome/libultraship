@@ -17,6 +17,7 @@ LUS uses an asset loading system where data is stored separately from the execut
 | [Porting Guide](PORTING) | How to port an N64 game to PC using LUS. |
 | [Scripting](SCRIPTING) | Writing and packaging C mods for the scripting system. |
 | [Fast3D Renderer](fast-renderer) | Overview of the Fast3D display-list renderer. |
+| [Known Differences](KNOWN-DIFFERENCES) | Where this fork still draws differently from the N64, and why. |
 | [Contributing](contributing) | How to contribute code, formatting guidelines, and CI troubleshooting. |
 | [Code of Conduct](code-of-conduct) | Community standards for contributors. |
 | [Versioning](versioning) | Epoch semantic versioning policy and epoch maintenance strategy. |
