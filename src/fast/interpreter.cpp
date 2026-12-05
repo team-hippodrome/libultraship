@@ -3035,10 +3035,18 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     // PORT: texture rectangles in the main picture are placed in the 4:3 area of a wider picture (GfxDpTextureRectangle,
     // unless sWideRects or a widened pattern), so a scissor box narrower than the screen is mapped there too for them,
     // around the picture's centre. Mapped onto the whole wide picture, the order screen's scrolling side bar box sat
-    // right of the bar and cut all its text away. Triangles keep the box as it was. PORT_NO_RECT_SCISSOR_43=1: off.
+    // right of the bar and cut all its text away. 2D triangles kept in the 4:3 area (clip43) over the whole screen's
+    // viewport are placed there too, so they get the same box: the order screen's Poke Ball holders (a quad drawn
+    // inside the holder's box) were cut away entirely, left of where the quad lands. Other triangles keep the box as it
+    // was. PORT_NO_RECT_SCISSOR_43=1: off.
     static const bool sNoRectScissor43 = getenv("PORT_NO_RECT_SCISSOR_43") != nullptr;
-    const bool rectScissor43 = is_rect && !sNoRectScissor43 && !mFbActive && !sWideRects && !sWidePattern &&
-                               anchor == 0 && AdjXForAspectRatio(1.0f) < 0.999f;
+    XYWidthHeight fullScreen = { 0, (int16_t)mNativeDimensions.height, mNativeDimensions.width,
+                                 mNativeDimensions.height };
+    AdjustVIewportOrScissor(&fullScreen);
+    const bool fullViewport =
+        mRdp->viewport.x == fullScreen.x && mRdp->viewport.width == fullScreen.width;
+    const bool rectScissor43 = (is_rect || (clip43 && fullViewport)) && !sNoRectScissor43 && !mFbActive &&
+                               !sWideRects && !sWidePattern && anchor == 0 && AdjXForAspectRatio(1.0f) < 0.999f;
     static bool sAppliedRectScissor43 = false;
     if (mRdp->viewport_or_scissor_changed || anchor != sAppliedAnchor || rectScissor43 != sAppliedRectScissor43) {
         sAppliedRectScissor43 = rectScissor43;
@@ -3055,9 +3063,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
         }
         XYWidthHeight scissor = mRdp->scissor;
         if (rectScissor43) {
-            XYWidthHeight full = { 0, (int16_t)mNativeDimensions.height, mNativeDimensions.width,
-                                   mNativeDimensions.height };
-            AdjustVIewportOrScissor(&full);
+            const XYWidthHeight& full = fullScreen;
             const int32_t sx0 = scissor.x, sx1 = scissor.x + (int32_t)scissor.width;
             if (full.width > 0 && (sx0 > full.x || sx1 < full.x + (int32_t)full.width)) { // narrower than the screen
                 const float cx = full.x + full.width / 2.0f;
