@@ -50,6 +50,7 @@ struct ShaderProgram {
     uint8_t numAttribs;
     GLint frameCountLocation;
     GLint noiseScaleLocation;
+    GLint framebufferHeightLocation;
     GLint prim_depth_location;
     GLint texture_width_location;
     GLint texture_height_location;
@@ -163,7 +164,7 @@ class GfxRenderingAPIOGL final : public GfxRenderingAPI {
     int8_t mLastBlendEnabled = -1;
     int8_t mLastScissorEnabled = -1;
 
-    std::map<std::pair<uint64_t, uint32_t>, ShaderProgram> mShaderProgramPool;
+    std::map<std::pair<uint64_t, uint64_t>, ShaderProgram> mShaderProgramPool;
     ShaderProgram* mCurrentShaderProgram;
     ShaderProgram* mLastLoadedShader = nullptr;
 

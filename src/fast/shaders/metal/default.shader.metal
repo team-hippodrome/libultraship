@@ -17,8 +17,12 @@ struct DrawUniforms {
 };
 
 struct FragOut {
+    @if(o_rgba16_blend_store)
+    float4 color [[color(0), raster_order_group(0)]];
+    @else
     float4 color [[color(0)]];
-    @if(o_alpha)
+    @end
+    @if(o_alpha && !o_rgba16_blend_store)
     // PORT: dual-source blending: colour blends by color1.a; the alpha written is color.a, the N64's coverage bit
     float4 color1 [[color(0), index(1)]];
     @end
@@ -171,6 +175,9 @@ float random(float3 value) {
 fragment FragOut fragmentShader(
     ProjectedVertex inW [[stage_in]],
     constant FrameUniforms &frameUniforms [[buffer(0)]],
+    @if(o_rgba16_blend_store)
+    float4 framebuffer_color [[color(0), raster_order_group(0)]],
+    @end
     constant DrawUniforms &drawUniforms [[buffer(1)]]
 @if(o_textures[0])
     , texture2d<float> uTex0 [[texture(0)]], sampler uTex0Smplr [[sampler(0)]]
@@ -203,6 +210,20 @@ fragment FragOut fragmentShader(
             @{s = o_clamp[i][0]}
             @{t = o_clamp[i][1]}
             float2 texSize@{i} = float2(uTex@{i}.get_width(), uTex@{i}.get_height());
+            // RDP S10.5 is quantized before a tile left shift amplifies it.
+            @for(j in 0..2)
+                @if(!(o_tex_coord_precision[i][j] == 0))
+                    @{mode = o_tex_coord_precision[i][j]}
+                    @{code = mode - (8 * (mode / 8))}
+                    float uvStep@{(i * 2) + j} = exp2(1.0 - float(@{code}));
+                    float uvPhase@{(i * 2) + j} = float(@{mode / 8}) * 0.25;
+                    @if(j == 0)
+                        in.texCoord@{i}.x = (floor((in.texCoord@{i}.x * texSize@{i}.x - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / texSize@{i}.x;
+                    @else
+                        in.texCoord@{i}.y = (floor((in.texCoord@{i}.y * texSize@{i}.y - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / texSize@{i}.y;
+                    @end
+                @end
+            @end
             @if(!s && !t)
                 float2 vTexCoordAdj@{i} = in.texCoord@{i};
             @else
@@ -309,6 +330,65 @@ fragment FragOut fragmentShader(
         @if(o_invisible)
             texel.w = 0.0;
         @end
+        // Compose both forced standard RDP blends with their 5-bit factors.
+        @if(o_blend_alpha_twice)
+            float blend_alpha8 = floor(texel.w * 255.0 + 0.5);
+            float blend_weight = floor(blend_alpha8 / 8.0) / 32.0;
+            // The final RDP blender bypasses an opaque standard blend; the first never does.
+            texel.w = blend_weight * (blend_alpha8 >= 255.0 ? 1.0 : blend_weight);
+        @end
+        // A final forced standard blend uses 5-bit factors; opaque alpha bypasses it.
+        @if(o_standard_blend_alpha_5bit)
+            float final_alpha8 = floor(texel.w * 255.0 + 0.5);
+            float final_alpha_dither = 0.0;
+            @if(o_standard_alpha_dither_pattern)
+                int2 blend_pixel = int2(floor(in.position.xy * frameUniforms.noiseScale));
+                @if(o_standard_alpha_dither_bayer)
+                    const int blend_dither_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
+                @else
+                    const int blend_dither_matrix[16] = {0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0};
+                @end
+                final_alpha_dither = float(blend_dither_matrix[(blend_pixel.y & 3) * 4 + (blend_pixel.x & 3)]);
+                @if(o_standard_alpha_dither_invert)
+                    final_alpha_dither = 7.0 - final_alpha_dither;
+                @end
+            @end
+            @if(o_standard_alpha_dither_noise)
+                final_alpha_dither = floor(random(float3(floor(in.position.xy * frameUniforms.noiseScale), float(frameUniforms.frameCount))) * 8.0);
+            @end
+            final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
+            texel.w = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
+        @end
+        @if(o_rgba16_blend_store)
+            // Read/write the same attachment in primitive order. The RDP stores
+            // five color bits after each blend, before the next primitive reads it.
+            float3 rgba16_dither = float3(0.0);
+            @if(o_rgba16_dither_pattern)
+                int2 store_pixel = int2(floor(in.position.xy * frameUniforms.noiseScale));
+                @if(o_rgba16_dither_bayer)
+                    const int store_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
+                @else
+                    const int store_matrix[16] = {0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0};
+                @end
+                rgba16_dither = float3(float(store_matrix[(store_pixel.y & 3) * 4 + (store_pixel.x & 3)]));
+            @end
+            @if(o_rgba16_dither_noise)
+                uint store_noise = uint(floor(random(float3(floor(in.position.xy * frameUniforms.noiseScale), float(frameUniforms.frameCount))) * 512.0));
+                rgba16_dither = float3(store_noise & 7, (store_noise >> 3) & 7, (store_noise >> 6) & 7);
+            @end
+            float3 memory8 = floor(saturate(framebuffer_color.xyz) * 255.0 + 0.5);
+            float3 memory5 = floor(memory8 / 8.0) * 8.0;
+            @if(o_rgba16_dither_enabled)
+                memory5 = min(float3(248.0), memory5 + step(rgba16_dither + 1.0, memory8 - memory5) * 8.0);
+            @end
+            float3 source8 = floor(saturate(texel.xyz) * 255.0 + 0.5);
+            float3 blended8 = floor(source8 * texel.w + memory5 * (1.0 - texel.w));
+            float3 stored5 = floor(blended8 / 8.0) * 8.0;
+            @if(o_rgba16_dither_enabled)
+                stored5 = min(float3(248.0), stored5 + step(rgba16_dither + 1.0, blended8 - stored5) * 8.0);
+            @end
+            out.color = float4(stored5 / 255.0, 1.0);
+        @else
         // PORT: an N64 colour image's alpha bit is pixel coverage: every pixel a primitive draws (not discarded by
         // the alpha compare) reads as present afterwards, whatever its blend alpha (striped signs with transparent
         // texels, translucent flames drawn into render-to-texture images). Draws that only keep the memory colour
@@ -319,6 +399,7 @@ fragment FragOut fragmentShader(
             out.color = float4(texel.xyz, 1.0);
         @end
         out.color1 = float4(0.0, 0.0, 0.0, texel.w);
+        @end
     @else
         out.color = float4(texel, 1.0);
     @end

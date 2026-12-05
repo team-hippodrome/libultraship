@@ -372,6 +372,13 @@ void GfxRenderingAPIMetal::ClearShaderCache() {
     }
 }
 
+// Raster-order color inputs run per covered sample at the supported 1x/2x/4x
+// targets. Compile one sample-independent library; PipelineFor creates the
+// actual sample-count state. Warm-up must not choose the library from window0.
+static uint32_t ShaderBuildSampleCount(const CCFeatures& features, uint32_t requested) {
+    return features.opt_rgba16_blend_store ? 1 : requested;
+}
+
 // PORT: one program's library, descriptor and pipeline, built on any thread (the render thread, or a warm-up worker)
 GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t shader_id0, uint64_t shader_id1,
                                                                     bool three_point, bool srgb, uint32_t msaa_level) {
@@ -379,6 +386,19 @@ GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t sha
     static std::mutex sSourceMutex;
     CCFeatures cc_features;
     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
+    msaa_level = ShaderBuildSampleCount(cc_features, msaa_level);
+    if (cc_features.opt_rgba16_blend_store && getenv("PORT_TRACE_RGBA16_STORE")) {
+        fprintf(stderr, "[rgba16-store-build] Apple=%d srgb=%d librarySamples=%u id1=%016llx\n",
+                mDevice->supportsFamily(MTL::GPUFamilyApple2), srgb, msaa_level,
+                (unsigned long long)shader_id1);
+    }
+    // Attachment reads require Apple tile memory and a linear color target.
+    // Interpreter eligibility separately limits the actual main target to the
+    // proven 1x/2x/4x sample counts; all variants share this fragment library.
+    if (cc_features.opt_rgba16_blend_store &&
+        (!cc_features.opt_alpha || !mDevice->supportsFamily(MTL::GPUFamilyApple2) || srgb)) {
+        cc_features.opt_rgba16_blend_store = false;
+    }
 
     BuiltShader built;
     built.threePoint = three_point;
@@ -416,7 +436,7 @@ GfxRenderingAPIMetal::BuiltShader GfxRenderingAPIMetal::BuildShader(uint64_t sha
     pipeline_descriptor->colorAttachments()->object(0)->setPixelFormat(srgb ? MTL::PixelFormatBGRA8Unorm_sRGB
                                                                                  : MTL::PixelFormatBGRA8Unorm);
     pipeline_descriptor->setDepthAttachmentPixelFormat(MTL::PixelFormatDepth32Float);
-    if (cc_features.opt_alpha) {
+    if (cc_features.opt_alpha && !cc_features.opt_rgba16_blend_store) {
         pipeline_descriptor->colorAttachments()->object(0)->setBlendingEnabled(true);
         // PORT: dual-source (default.shader.metal): RGB = src * a + dst * (1 - a) with a = color1.a; alpha = coverage
         // (color.a: 1, or 0 for o_invisible draws, which keep the old alpha). Was alpha = dst: in a render-to-texture
@@ -505,7 +525,7 @@ struct ShaderProgram* GfxRenderingAPIMetal::CreateAndLoadNewShader(uint64_t shad
     prg->numFloats = built.numFloats;
     prg->pipeline_descriptor = built.descriptor;
     prg->pipeline_state_variants[built.msaaLevel] = built.pipeline;
-    PipelineFor(prg, mFramebuffers[0].mMsaaLevel);
+    PipelineFor(prg, cc_features.opt_rgba16_blend_store ? built.msaaLevel : mFramebuffers[0].mMsaaLevel);
 
     LoadShader((struct ShaderProgram*)prg);
 
@@ -982,6 +1002,10 @@ void GfxRenderingAPIMetal::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, si
         current_framebuffer.mLastShaderProgram = mShaderProgram;
 
         MTL::RenderPipelineState* pipeline_state = PipelineFor(mShaderProgram, current_framebuffer.mMsaaLevel);
+        if ((mShaderProgram->shader_id1 & SHADER_OPT(RGBA16_BLEND_STORE)) && getenv("PORT_TRACE_RGBA16_STORE")) {
+            fprintf(stderr, "[rgba16-store-draw] framebuffer=%d actualSamples=%u\n",
+                    mCurrentFramebuffer, current_framebuffer.mMsaaLevel);
+        }
         current_framebuffer.mCommandEncoder->setRenderPipelineState(pipeline_state);
     }
 

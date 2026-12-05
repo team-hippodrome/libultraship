@@ -136,6 +136,7 @@
 
     uniform int frame_count;
     uniform float noise_scale;
+    uniform float framebuffer_height;
 
     @if(o_prim_depth)
     uniform float prim_depth;
@@ -196,16 +197,31 @@
                 @{t = o_clamp[i][1]}
 
                 vec2 texSize@{i} = TEX_SIZE(@{i});
+                vec2 preciseTexCoord@{i} = vTexCoord@{i};
+                // RDP S10.5 is quantized before a tile left shift amplifies it.
+                @for(j in 0..2)
+                    @if(!(o_tex_coord_precision[i][j] == 0))
+                        @{mode = o_tex_coord_precision[i][j]}
+                        @{code = mode - (8 * (mode / 8))}
+                        float uvStep@{(i * 2) + j} = exp2(1.0 - float(@{code}));
+                        float uvPhase@{(i * 2) + j} = float(@{mode / 8}) * 0.25;
+                        @if(j == 0)
+                            preciseTexCoord@{i}.x = (floor((preciseTexCoord@{i}.x * texSize@{i}.x - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / texSize@{i}.x;
+                        @else
+                            preciseTexCoord@{i}.y = (floor((preciseTexCoord@{i}.y * texSize@{i}.y - uvPhase@{(i * 2) + j}) / uvStep@{(i * 2) + j}) * uvStep@{(i * 2) + j} + uvPhase@{(i * 2) + j}) / texSize@{i}.y;
+                        @end
+                    @end
+                @end
 
                 @if(!s && !t)
-                    vec2 vTexCoordAdj@{i} = vTexCoord@{i};
+                    vec2 vTexCoordAdj@{i} = preciseTexCoord@{i};
                 @else
                     @if(s && t)
-                        vec2 vTexCoordAdj@{i} = clamp(vTexCoord@{i}, 0.5 / texSize@{i}, vec2(vTexClampS@{i}, vTexClampT@{i}));
+                        vec2 vTexCoordAdj@{i} = clamp(preciseTexCoord@{i}, 0.5 / texSize@{i}, vec2(vTexClampS@{i}, vTexClampT@{i}));
                     @elseif(s)
-                        vec2 vTexCoordAdj@{i} = vec2(clamp(vTexCoord@{i}.s, 0.5 / texSize@{i}.s, vTexClampS@{i}), vTexCoord@{i}.t);
+                        vec2 vTexCoordAdj@{i} = vec2(clamp(preciseTexCoord@{i}.s, 0.5 / texSize@{i}.s, vTexClampS@{i}), preciseTexCoord@{i}.t);
                     @else
-                        vec2 vTexCoordAdj@{i} = vec2(vTexCoord@{i}.s, clamp(vTexCoord@{i}.t, 0.5 / texSize@{i}.t, vTexClampT@{i}));
+                        vec2 vTexCoordAdj@{i} = vec2(preciseTexCoord@{i}.s, clamp(preciseTexCoord@{i}.t, 0.5 / texSize@{i}.t, vTexClampT@{i}));
                     @end
                 @end
 
@@ -306,6 +322,35 @@
             // Depth-only masks preserve colour and coverage. The second output's alpha drives RGB blending.
             @if(o_invisible)
                 texel.a = 0.0;
+            @end
+            // Compose both forced standard RDP blends with their 5-bit factors.
+            @if(o_blend_alpha_twice)
+                float blend_alpha8 = floor(texel.a * 255.0 + 0.5);
+                float blend_weight = floor(blend_alpha8 / 8.0) / 32.0;
+                // The final RDP blender bypasses an opaque standard blend; the first never does.
+                texel.a = blend_weight * (blend_alpha8 >= 255.0 ? 1.0 : blend_weight);
+            @end
+            // A final forced standard blend uses 5-bit factors; opaque alpha bypasses it.
+            @if(o_standard_blend_alpha_5bit)
+                float final_alpha8 = floor(texel.a * 255.0 + 0.5);
+                float final_alpha_dither = 0.0;
+                @if(o_standard_alpha_dither_pattern)
+                    ivec2 blend_pixel = ivec2(floor(vec2(gl_FragCoord.x, framebuffer_height - gl_FragCoord.y) * noise_scale));
+                    @if(o_standard_alpha_dither_bayer)
+                        const int blend_dither_matrix[16] = int[16](0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2);
+                    @else
+                        const int blend_dither_matrix[16] = int[16](0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0);
+                    @end
+                    final_alpha_dither = float(blend_dither_matrix[(blend_pixel.y & 3) * 4 + (blend_pixel.x & 3)]);
+                    @if(o_standard_alpha_dither_invert)
+                        final_alpha_dither = 7.0 - final_alpha_dither;
+                    @end
+                @end
+                @if(o_standard_alpha_dither_noise)
+                    final_alpha_dither = floor(random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count))) * 8.0);
+                @end
+                final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
+                texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
             @end
             @if(dual_source)
                 // PORT: the alpha written is the N64 coverage bit: 1 for every drawn pixel, kept (0) for o_invisible
