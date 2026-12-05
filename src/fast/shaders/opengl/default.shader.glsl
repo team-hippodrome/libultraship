@@ -97,6 +97,10 @@
     @if(single_out)
     out vec4 vOutColor;
     @end
+    @if(o_rgba16_blend_store)
+    // GL_EXT_shader_framebuffer_fetch: the output starts as the target's colour
+    inout vec4 vOutColor;
+    @end
 
     @for(i in 0..2)
         @if(o_textures[i])
@@ -351,6 +355,36 @@
                 @end
                 final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
                 texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
+            @end
+            @if(o_rgba16_blend_store)
+                // Read the target in primitive order and store five colour bits after each blend, as the RDP does
+                // before the next primitive reads it (default.shader.metal).
+                vec3 rgba16_dither = vec3(0.0);
+                @if(o_rgba16_dither_pattern)
+                    ivec2 store_pixel = ivec2(floor(gl_FragCoord.xy * noise_scale));
+                    @if(o_rgba16_dither_bayer)
+                        const int store_matrix[16] = int[16](0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2);
+                    @else
+                        const int store_matrix[16] = int[16](0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0);
+                    @end
+                    rgba16_dither = vec3(float(store_matrix[(store_pixel.y & 3) * 4 + (store_pixel.x & 3)]));
+                @end
+                @if(o_rgba16_dither_noise)
+                    int store_noise = int(floor(random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count))) * 512.0));
+                    rgba16_dither = vec3(float(store_noise & 7), float((store_noise >> 3) & 7), float((store_noise >> 6) & 7));
+                @end
+                vec3 memory8 = floor(clamp(@{vOutColor}.rgb, 0.0, 1.0) * 255.0 + 0.5);
+                vec3 memory5 = floor(memory8 / 8.0) * 8.0;
+                @if(o_rgba16_dither_enabled)
+                    memory5 = min(vec3(248.0), memory5 + step(rgba16_dither + 1.0, memory8 - memory5) * 8.0);
+                @end
+                vec3 source8 = floor(clamp(texel.rgb, 0.0, 1.0) * 255.0 + 0.5);
+                vec3 blended8 = floor(source8 * texel.a + memory5 * (1.0 - texel.a));
+                vec3 stored5 = floor(blended8 / 8.0) * 8.0;
+                @if(o_rgba16_dither_enabled)
+                    stored5 = min(vec3(248.0), stored5 + step(rgba16_dither + 1.0, blended8 - stored5) * 8.0);
+                @end
+                texel = vec4(stored5 / 255.0, 1.0);
             @end
             @if(dual_source)
                 // PORT: the alpha written is the N64 coverage bit: 1 for every drawn pixel, kept (0) for o_invisible

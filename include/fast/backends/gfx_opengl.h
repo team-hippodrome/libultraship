@@ -48,6 +48,7 @@ struct ShaderProgram {
     GLint attribLocations[16];
     uint8_t attribSizes[16];
     uint8_t numAttribs;
+    bool rgba16BlendStore; // reads its target and stores RGB5 itself: GPU blending stays off
     GLint frameCountLocation;
     GLint noiseScaleLocation;
     GLint framebufferHeightLocation;
@@ -129,6 +130,7 @@ class GfxRenderingAPIOGL final : public GfxRenderingAPI {
     void ClearDepthRegion(int x, int y, int w, int h) override;
     void InitializeFramebuffer(int fbId, uint32_t width, uint32_t height, const uint8_t* rgba) override;
     void ReadFramebufferToCPU(int fbId, uint32_t width, uint32_t height, uint16_t* rgba16Buf) override;
+    void ApplyBlend();
     void ResolveMSAAColorBuffer(int fbIdTarger, int fbIdSrc) override;
     std::unordered_map<std::pair<float, float>, uint16_t, hash_pair_ff>
     GetPixelDepth(int fb_id, const std::set<std::pair<float, float>>& coordinates) override;
@@ -162,6 +164,7 @@ class GfxRenderingAPIOGL final : public GfxRenderingAPI {
     uint8_t mCurrentTile;
     int8_t mLastActiveTexture = -1;
     int8_t mLastBlendEnabled = -1;
+    bool mUseAlpha = false; // SetUseAlpha; DrawTriangles keeps GPU blending off for an RGBA16 blend/store program
     int8_t mLastScissorEnabled = -1;
 
     std::map<std::pair<uint64_t, uint64_t>, ShaderProgram> mShaderProgramPool;

@@ -2740,7 +2740,7 @@ static bool Rgba16BlendStoreEligible(const RDP* rdp, bool mainFramebuffer, unsig
                                     const char* backend) {
     return mainFramebuffer && (msaaLevel == 1 || msaaLevel == 2 || msaaLevel == 4) &&
            !customShader && !invisible && !disabled &&
-           strcmp(backend, "Metal") == 0 &&
+           (strcmp(backend, "Metal") == 0 || strcmp(backend, "OpenGL") == 0) &&
            rdp->color_image_format == G_IM_FMT_RGBA && rdp->color_image_size == G_IM_SIZ_16b &&
            (rdp->other_mode_h & (3u << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE &&
            (rdp->other_mode_l & FORCE_BL) != 0 &&
@@ -3253,7 +3253,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
                       << static_cast<int>(ShaderOpts::STANDARD_BLEND_ALPHA_DITHER);
     }
 
-    // Guest RGBA16 blend precision on supported Apple Metal main targets.
+    // Guest RGBA16 blend precision on supported Metal and OpenGL (framebuffer fetch) main targets.
     // Other targets retain the existing renderer; the opt-out is diagnostic.
     static const bool no_rgba16_store = getenv("PORT_NO_RGBA16_BLEND_STORE") != nullptr;
     if (Rgba16BlendStoreEligible(mRdp, !mFbActive, mMsaaLevel, !mShaderStack.empty(), invisible,

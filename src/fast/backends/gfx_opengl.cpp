@@ -310,6 +310,16 @@ static bool DualSource() {
 #endif
 }
 
+// Guest RGBA16 blend/store (as gfx_metal.cpp's raster-order colour input) reads the target in the fragment shader.
+static bool FramebufferFetch() {
+#if defined(__APPLE__) || defined(USE_OPENGLES)
+    return false;
+#else
+    static const bool on = SDL_GL_ExtensionSupported("GL_EXT_shader_framebuffer_fetch");
+    return on;
+#endif
+}
+
 std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
     prism::Processor processor;
     prism::ContextItems mContext = {
@@ -330,6 +340,11 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "o_invisible", cc_features.opt_invisible },
         { "o_grayscale", cc_features.opt_grayscale },
         { "o_prim_depth", cc_features.opt_prim_depth },
+        { "o_rgba16_blend_store", cc_features.opt_rgba16_blend_store },
+        { "o_rgba16_dither_pattern", cc_features.rgba16_blend_store_rgb_dither < 2 },
+        { "o_rgba16_dither_bayer", cc_features.rgba16_blend_store_rgb_dither == 1 },
+        { "o_rgba16_dither_noise", cc_features.rgba16_blend_store_rgb_dither == 2 },
+        { "o_rgba16_dither_enabled", cc_features.rgba16_blend_store_rgb_dither != 3 },
         { "o_textures", M_ARRAY(cc_features.usedTextures, bool, 2) },
         { "o_masks", M_ARRAY(cc_features.used_masks, bool, 2) },
         { "o_blend", M_ARRAY(cc_features.used_blend, bool, 2) },
@@ -381,19 +396,22 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "texture", "texture" },
         { "vOutColor", "vOutColor" },
 #else
-        { "dual_source", DualSource() },
-        { "GLSL_VERSION", "#version 130" },
+        { "dual_source", DualSource() && !cc_features.opt_rgba16_blend_store },
+        { "GLSL_VERSION", cc_features.opt_rgba16_blend_store
+                              ? "#version 130\n#extension GL_EXT_shader_framebuffer_fetch : require"
+                              : "#version 130" },
         { "attr", "varying" },
         { "opengles", false },
         { "core_opengl", false },
         { "texture", "texture2D" },
         // PORT: dual-source shaders write their own outputs (gl_FragColor cannot be combined with them)
-        { "vOutColor", DualSource() && cc_features.opt_alpha ? "vOutColor" : "gl_FragColor" },
+        { "vOutColor", (DualSource() && cc_features.opt_alpha) || cc_features.opt_rgba16_blend_store ? "vOutColor"
+                                                                                                     : "gl_FragColor" },
 #endif
     };
     // PORT: the fragment outputs, as flat flags (prism drops the rest of the shader after a nested or @elseif branch
     // that is taken)
-    const bool dualOut = DualSource() && cc_features.opt_alpha;
+    const bool dualOut = DualSource() && cc_features.opt_alpha && !cc_features.opt_rgba16_blend_store;
 #if defined(__APPLE__) || defined(USE_OPENGLES)
     const bool coreOrEs = true;
 #else
@@ -607,6 +625,11 @@ void GfxRenderingAPIOGL::StoreProgramBinary(uint64_t key, GLuint program) {
 ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, uint64_t shader_id1) {
     CCFeatures cc_features;
     gfx_cc_get_features(shader_id0, shader_id1, &cc_features);
+    // The interpreter asks for the RGBA16 store on eligible draws; without framebuffer fetch (or for an sRGB or
+    // opaque draw) they keep the ordinary GPU blend.
+    if (cc_features.opt_rgba16_blend_store && (!FramebufferFetch() || !cc_features.opt_alpha || mSrgbMode)) {
+        cc_features.opt_rgba16_blend_store = false;
+    }
     const auto fs_buf = BuildFsShader(cc_features);
     const auto vs_buf = BuildVsShader(cc_features);
     if (const char* dumpDir = getenv("PORT_GL_DUMP_SHADERS")) { // debug: the generated GLSL, one file per shader
@@ -618,7 +641,7 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
             fclose(f);
         }
     }
-    const bool dualSource = DualSource() && cc_features.opt_alpha;
+    const bool dualSource = DualSource() && cc_features.opt_alpha && !cc_features.opt_rgba16_blend_store;
     const uint64_t key = ShaderDiskCache::Hash({mDriverIdentity, vs_buf, fs_buf, dualSource ? "dual" : "single"});
     GLuint shader_program = LoadProgramBinary(key);
     if (shader_program == 0) {
@@ -685,6 +708,7 @@ ShaderProgram* GfxRenderingAPIOGL::CreateAndLoadNewShader(uint64_t shader_id0, u
     prg->usedTextures[5] = cc_features.used_blend[1];
     prg->numFloats = numFloats;
     prg->numAttribs = cnt;
+    prg->rgba16BlendStore = cc_features.opt_rgba16_blend_store;
 
     prg->frameCountLocation = glGetUniformLocation(shader_program, "frame_count");
     prg->noiseScaleLocation = glGetUniformLocation(shader_program, "noise_scale");
@@ -833,10 +857,15 @@ void GfxRenderingAPIOGL::SetScissor(int x, int y, int width, int height) {
 }
 
 void GfxRenderingAPIOGL::SetUseAlpha(bool use_alpha) {
-    int8_t val = use_alpha ? 1 : 0;
+    mUseAlpha = use_alpha;
+}
+
+void GfxRenderingAPIOGL::ApplyBlend() {
+    const bool store = mCurrentShaderProgram != nullptr && mCurrentShaderProgram->rgba16BlendStore;
+    int8_t val = mUseAlpha && !store ? 1 : 0;
     if (mLastBlendEnabled != val) {
         mLastBlendEnabled = val;
-        if (use_alpha) {
+        if (val) {
             glEnable(GL_BLEND);
         } else {
             glDisable(GL_BLEND);
@@ -845,6 +874,7 @@ void GfxRenderingAPIOGL::SetUseAlpha(bool use_alpha) {
 }
 
 void GfxRenderingAPIOGL::DrawTriangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
+    ApplyBlend();
     if (mCurrentDepthTest != mLastDepthTest || mCurrentDepthMask != mLastDepthMask) {
         mLastDepthTest = mCurrentDepthTest;
         mLastDepthMask = mCurrentDepthMask;
