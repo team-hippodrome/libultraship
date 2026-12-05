@@ -22,7 +22,7 @@ automatically wanted (see [Combiner NOISE](#combiner-noise-input)).
 | | |
 | :--- | :--- |
 | Status | Kept on purpose (accurate fix rejected, 2026-11-17) |
-| Seen in | Stadium Zero: Sleep Powder, Haze and other powder, mist and smoke effects look lighter than on ares |
+| Seen in | Stadium Zero: Sleep Powder, Haze and other powder, mist and smoke effects look lighter than on ares; Stadium 2: Sand Attack's sand is denser and brighter |
 | Code | `SHADER_NOISE` / `RAND_NOISE` in the shader generators and `random()` in `src/fast/shaders/*` |
 
 The RDP's noise is a 9-bit value, `((rand & 7) << 6) | 0x20`, read as a signed combiner input: 32, 96, ..., 352,
@@ -42,12 +42,17 @@ and a setting to choose between the two was not wanted either. Release notes lis
 | | |
 | :--- | :--- |
 | Status | Inherited from upstream ([Kenix3/libultraship#1096](https://github.com/Kenix3/libultraship/pull/1096)) |
-| Seen in | No case found in the Stadium games so far |
+| Seen in | Stadium 2's arena lines (see below) |
 | Code | `#define WRAP` in `src/fast/shaders/*/default.shader.*` |
 
 The RDP's combiner works on 9-bit signed values that wrap around. The Direct3D 11, Metal and Vulkan shaders wrap
 `WRAP(x, low, high)` with `mod`, as the hardware does. The OpenGL shader clamps instead. A combine whose result
 leaves the range can therefore look different on OpenGL than on the other backends and on the N64.
+
+Wrapping only the multiplier input on OpenGL is not enough: parallel-RDP also reads the final result as a 9-bit
+value centred on 0.5 ([-1, -0.5) comes out white, [1.5, 2) black). With the multiplier wrapped and the result
+clamped, the white field lines of Stadium 2's Free Battle arena came out black, so the clamp stays until both are
+changed together and checked against ares.
 
 ### Alpha dither rounding
 
@@ -80,6 +85,11 @@ back.
   ([libultraship#15](https://github.com/team-hippodrome/libultraship/pull/15)).
 - **Shade alpha and `COMBINED_ALPHA` as colour inputs**, **fill rectangle sampling**, **`TEXRECTFLIP` direction**
   and **odd-row TMEM swap of `LoadBlock`** (libultraship#24 to #29).
+- **Fog opacity, two-cycle alpha blending and RGBA16 blends.** The blender's fog and second-cycle alpha now follow
+  the RDP, and blends into a 16-bit colour image are rounded to 5 bits per channel with its dither, as the RDP
+  stores them (Stadium 2's Substitute smoke). The RGBA16 store needs the shader to read its target, so it
+  runs on Metal, and on OpenGL only with `GL_EXT_shader_framebuffer_fetch` (Mesa has it); Direct3D 11, Vulkan and
+  OpenGL without the extension still blend at full precision.
 
 ## Adding to this page
 
