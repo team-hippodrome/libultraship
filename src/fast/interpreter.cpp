@@ -4537,7 +4537,11 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
     // PORT: a rectangle whose left edge lies right of its right edge draws nothing on the RDP. The game produces them
     // when a panel slides past the screen's left edge: the negative x wraps around in the 10.2 coordinates (e.g. the HP
     // bar at 1010..34 as the battle menu leaves), which drew a line across the whole picture (checked against ares).
-    if (lrx <= ulx || lry <= uly) {
+    // In copy mode the lower-right corner is inclusive (one more pixel each way, added below), so a rectangle one
+    // pixel high or wide has lry == uly or lrx == ulx and still draws (Stadium 2's Lab draws the traded Pokemon's
+    // picture one copy-mode row at a time).
+    const int32_t inclusive = (mRdp->other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_COPY ? 1 << 2 : 0;
+    if (lrx + inclusive <= ulx || lry + inclusive <= uly) {
         return;
     }
     static const bool sDrawSelfCopies = getenv("PORT_DRAW_FB_SELF_COPIES") != nullptr; // debug: old behaviour
