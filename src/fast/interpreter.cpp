@@ -526,14 +526,15 @@ struct Interp2DKey {
     const void* tex;
     int32_t w, h;
     uint32_t extra;
+    bool fill = false; // a fill rectangle (extra holds its colour)
     bool operator==(const Interp2DKey& o) const {
-        return tex == o.tex && w == o.w && h == o.h && extra == o.extra;
+        return tex == o.tex && w == o.w && h == o.h && extra == o.extra && fill == o.fill;
     }
 };
 struct Interp2DKeyHash {
     size_t operator()(const Interp2DKey& k) const {
         return std::hash<const void*>()(k.tex) ^ ((size_t)k.w * 73856093u) ^ ((size_t)k.h * 19349663u) ^
-               ((size_t)k.extra * 83492791u);
+               ((size_t)k.extra * 83492791u) ^ (size_t)k.fill;
     }
 };
 using Interp2DRects = std::unordered_map<Interp2DKey, std::vector<std::pair<int32_t, int32_t>>, Interp2DKeyHash>;
@@ -4818,7 +4819,7 @@ void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
     if (!mFbActive && mRdp->color_image_address != mRdp->z_buf_address) { // PORT: 2D in-between frames (mReplayT)
         Interp2DPlaceImpl(mReplayT, { nullptr, lrx - ulx, lry - uly,
                         (uint32_t)mRdp->fill_color.r << 24 | mRdp->fill_color.g << 16 | mRdp->fill_color.b << 8 |
-                            mRdp->fill_color.a },
+                            mRdp->fill_color.a, true },
                       ulx, uly, lrx, lry);
     }
     if (gPortDrawLog && PortRectLog())
@@ -7642,7 +7643,7 @@ void Interpreter::Interp2DPrepare(Gfx* commands) {
             if (main && cimg != zimg) {
                 cur[{ nullptr, lrx - ulx, lry - uly,
                       (uint32_t)mRdp->fill_color.r << 24 | mRdp->fill_color.g << 16 | mRdp->fill_color.b << 8 |
-                          mRdp->fill_color.a }]
+                          mRdp->fill_color.a, true }]
                     .push_back({ ulx, uly });
             }
         } else if (op == 0xFD || op == 0xF5 || op == 0xF2 || op == 0xF3 || op == 0xF4 || op == 0xF0 || op == 0xF7) {
@@ -7669,6 +7670,14 @@ void Interpreter::Interp2DPrepare(Gfx* commands) {
     std::unordered_map<Interp2DKey, Side, Interp2DKeyHash> curSide, lastSide;
     std::map<std::pair<int32_t, int32_t>, int> votes;
     std::set<std::pair<int32_t, int32_t>> uniqueMoves;
+    // A frame of more than 64 fill rectangles draws a pattern of them (the Gym Leader Castle's cell dissolve: one
+    // rectangle per run of cells in each 4-pixel row, redrawn every frame), not panels: its fill rectangles stay where
+    // they are drawn. Paired by chance offsets, they left streaks of the picture under the mask.
+    size_t fillCount = 0;
+    for (auto& [key, cv] : cur) {
+        if (key.fill) fillCount += cv.size();
+    }
+    const bool fillPattern = fillCount > 64;
     for (auto& [key, cv] : cur) {
         auto lit = last.find(key);
         if (lit == last.end()) continue;
@@ -7687,6 +7696,9 @@ void Interpreter::Interp2DPrepare(Gfx* commands) {
                 }
             }
         }
+        // Fill rectangles of a pattern, or that changed in number (a pattern being redrawn, not a panel moving),
+        // don't vote: chance offsets between unrelated runs of a dissolve would move them
+        if (key.fill && (fillPattern || c.pos.size() != l.pos.size())) continue;
         if (c.pos.size() == 1 && l.pos.size() == 1 && !c.used[0]) {
             const int32_t dx = c.pos[0].first - l.pos[0].first, dy = c.pos[0].second - l.pos[0].second;
             if (std::abs(dx) <= kMaxMove && std::abs(dy) <= kMaxMove) uniqueMoves.insert({ dx, dy });
@@ -7709,6 +7721,7 @@ void Interpreter::Interp2DPrepare(Gfx* commands) {
     for (auto& [count, d] : order) {
         for (auto& [key, c] : curSide) {
             Side& l = lastSide[key];
+            if (key.fill && (fillPattern || c.pos.size() != l.pos.size())) continue; // (nor move)
             auto& moves = sRectMove[key];
             for (size_t a = 0; a < c.pos.size(); a++) {
                 if (c.used[a]) continue;
@@ -7739,7 +7752,10 @@ void Interpreter::Interp2DPrepare(Gfx* commands) {
             const bool matched = sit != curSide.end() && sit->second.used[a];
             std::pair<int32_t, int32_t>* mv = mit != sRectMove.end() ? &mit->second[a] : nullptr;
             const bool moving = mv != nullptr && (mv->first != 0 || mv->second != 0);
-            boxes.push_back({ cv[a].first, cv[a].second, cv[a].first + key.w, cv[a].second + key.h, moving, !matched, mv });
+            // (a fill rectangle's lower right corner is inclusive in fill mode: it covers one pixel more)
+            const int32_t incl = key.fill ? 4 : 0;
+            boxes.push_back({ cv[a].first, cv[a].second, cv[a].first + key.w + incl, cv[a].second + key.h + incl, moving,
+                              !matched, mv });
         }
     }
     for (bool changed = true; changed;) {
