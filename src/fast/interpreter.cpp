@@ -4716,7 +4716,41 @@ void Interpreter::GfxDpTextureRectangle(int32_t ulx, int32_t uly, int32_t lrx, i
     }
 
     sWidePattern = widePattern || constantBackdrop;
-    GfxDrawRectangle(ulx, uly, lrx, lry);
+    // A filtered rectangle drawn one texel per pixel from a whole texel (dsdx = dtdy = 1.0, no tile shift) samples
+    // texel centres only on the RDP, so it shows exactly its own texels and never blends in the texels around it.
+    // Drawn larger than the N64 screen, its outer half-pixel would reach past them: a rectangle that shows one piece
+    // of a larger texture (a digit of Stadium 2's HP number strip) blended in the neighbouring piece's outline, thin
+    // dark lines inside the numbers. Its texture coordinates are held at its first and last texel centres instead:
+    // the rectangle is drawn as up to 3x3 parts, the outer half-pixel bands with constant coordinates.
+    const auto& drawTile = mRdp->texture_tile[tile];
+    const bool filtered = (mRdp->other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT &&
+                          (mRdp->other_mode_h & (3U << G_MDSFT_CYCLETYPE)) != G_CYC_COPY;
+    if (filtered && !flip && !extended && dsdx == (1 << 10) && dtdy == (1 << 10) && drawTile.shifts == 0 &&
+        drawTile.shiftt == 0 && (uls & 31) == 0 && (ult & 31) == 0) {
+        const float u0 = ul->u, u1 = lr->u, v0 = ul->v, v1 = lr->v;
+        // 10.2 screen positions (half a pixel is 2) and S10.5 texture coordinates (half a texel is 16)
+        const int32_t xs[4] = { ulx, std::min(ulx + 2, lrx), std::max(lrx - 2, ulx), lrx };
+        const int32_t ys[4] = { uly, std::min(uly + 2, lry), std::max(lry - 2, uly), lry };
+        const float us[4] = { u0 + 16, u0 + 16, u1 - 16, u1 - 16 };
+        const float vs[4] = { v0 + 16, v0 + 16, v1 - 16, v1 - 16 };
+        for (int j = 0; j < 3; j++) {
+            if (ys[j + 1] <= ys[j]) {
+                continue;
+            }
+            for (int i = 0; i < 3; i++) {
+                if (xs[i + 1] <= xs[i]) {
+                    continue;
+                }
+                ul->u = ll->u = us[i];
+                ur->u = lr->u = us[i + 1];
+                ul->v = ur->v = vs[j];
+                ll->v = lr->v = vs[j + 1];
+                GfxDrawRectangle(xs[i], ys[j], xs[i + 1], ys[j + 1]);
+            }
+        }
+    } else {
+        GfxDrawRectangle(ulx, uly, lrx, lry);
+    }
     sWidePattern = false;
     rectTile.cms = savedCms;
     rectTile.cmt = savedCmt;
