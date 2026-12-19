@@ -393,11 +393,10 @@ static void RttApplyForgets() {
         RttForgetOverlapping(r.first, r.second);
     }
 }
-static bool RttLookup(const void* addr, RttInfo* out, float* rowOff, float* colOff = nullptr) {
-    uintptr_t a = (uintptr_t)addr;
-    static const bool off = getenv("PORT_NO_RTT") != nullptr || getenv("PORT_NO_RTT_SAMPLE") != nullptr; // debug: sample RDRAM instead of render targets
-    RttFinishIfPending(addr, 1); // (reads the stamp in RDRAM)
-    if (!sRttPending.empty()) { // forgets about to be applied may drop a target whose readback is pending
+// Applies the forgets the game has queued since. Readbacks already begun finish first: they began while their memory
+// was still the target's, and the forgets about to be applied may drop their target.
+static void RttSyncForgets() {
+    if (!sRttPending.empty()) {
         bool forgets;
         {
             std::lock_guard<std::mutex> g(sRttForgetLock);
@@ -408,6 +407,12 @@ static bool RttLookup(const void* addr, RttInfo* out, float* rowOff, float* colO
         }
     }
     RttApplyForgets();
+}
+static bool RttLookup(const void* addr, RttInfo* out, float* rowOff, float* colOff = nullptr) {
+    uintptr_t a = (uintptr_t)addr;
+    static const bool off = getenv("PORT_NO_RTT") != nullptr || getenv("PORT_NO_RTT_SAMPLE") != nullptr; // debug: sample RDRAM instead of render targets
+    RttFinishIfPending(addr, 1); // (reads the stamp in RDRAM)
+    RttSyncForgets();
     if (off || addr == nullptr || sOffscreenFbs.empty()) return false;
     for (auto it = sOffscreenFbs.begin(); it != sOffscreenFbs.end();) {
         uintptr_t size = (uintptr_t)it->second.w * it->second.h * 2;
@@ -4941,6 +4946,12 @@ void Interpreter::RttReadback() {
     Flush();
     static const bool off = getenv("PORT_NO_RTT_READBACK") != nullptr;
     RttFinishIfPending((const void*)sCurOffscreenAddr, 1); // this target's last readback (its stamp is checked below)
+    // The target left current at the end of a frame is read back at the next frame's first colour image. That frame
+    // can come much later (PORT_NO_RENDER draws only frames with render targets; frames skipped while behind), and
+    // the game may have allocated the memory again in between, keeping the target's first 16 bytes (its stamp) but
+    // not the rest: the readback wrote the old picture over the new data (the Pokedex model's tables after the Lab's
+    // 640x480 target, then a crash). The game queues such allocations (Port_GfxForgetRenderTargets): apply them first.
+    RttSyncForgets();
     auto it = sOffscreenFbs.find(sCurOffscreenAddr);
     if (off || mReplayPass || sCurOffscreenAddr == 0 || it == sOffscreenFbs.end() || !RttStampValid(it->first, it->second)) {
         return;
