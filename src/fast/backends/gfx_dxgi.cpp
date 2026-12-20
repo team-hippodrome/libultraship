@@ -362,9 +362,27 @@ void GfxWindowBackendDXGI::HandleRawInputBuffered() {
     }
 }
 
+// The first file of a WM_DROPFILES drop, as UTF-8 (any path length, any characters)
+static std::string DroppedFileUtf8(HDROP drop) {
+    const UINT length = DragQueryFileW(drop, 0, nullptr, 0);
+    if (length == 0) {
+        return {};
+    }
+    std::wstring wide(length + 1, L'\0');
+    if (DragQueryFileW(drop, 0, wide.data(), length + 1) != length) {
+        return {};
+    }
+    const int size = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string utf8(size > 0 ? size : 0, '\0');
+    if (size <= 0 || WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, utf8.data(), size, nullptr, nullptr) != size) {
+        return {};
+    }
+    utf8.resize(size - 1);
+    return utf8;
+}
+
 static LRESULT CALLBACK gfx_dxgi_wnd_proc(HWND h_wnd, UINT message, WPARAM w_param, LPARAM l_param) {
 
-    char fileName[256];
     Fast::WindowEvent event_impl;
     event_impl.Win32 = { h_wnd, static_cast<int>(message), static_cast<int>(w_param), static_cast<int>(l_param) };
     GfxWindowBackendDXGI* self = reinterpret_cast<GfxWindowBackendDXGI*>(GetWindowLongPtr(h_wnd, GWLP_USERDATA));
@@ -486,12 +504,14 @@ static LRESULT CALLBACK gfx_dxgi_wnd_proc(HWND h_wnd, UINT message, WPARAM w_par
             self->mIsMouseHovered = false;
             self->mHasMousePosition = false;
             break;
-        case WM_DROPFILES:
-            DragQueryFileA((HDROP)w_param, 0, fileName, 256);
-            if (self && self->mFileDrop) {
-                self->mFileDrop->SetDroppedFile(fileName);
+        case WM_DROPFILES: {
+            const std::string fileName = DroppedFileUtf8((HDROP)w_param);
+            DragFinish((HDROP)w_param);
+            if (self && self->mFileDrop && !fileName.empty()) {
+                self->mFileDrop->SetDroppedFile(fileName.c_str());
             }
             break;
+        }
         case WM_DISPLAYCHANGE:
             self->monitor_list = GetMonitorList();
             GetMonitorAtCoords(self->monitor_list, self->mPosX, self->mPosY, self->current_width, self->current_height,
@@ -613,6 +633,12 @@ void GfxWindowBackendDXGI::Init(const char* game_name, const char* gfx_api_name,
     }
 
     DragAcceptFiles(h_wnd, TRUE);
+    // Explorer delivers the drop as WM_DROPFILES. When the game runs elevated (as administrator), User Interface
+    // Privilege Isolation discards those messages from the lower-integrity Explorer, which shows a "no" cursor over
+    // the window, unless the window lets them in.
+    ChangeWindowMessageFilterEx(h_wnd, WM_DROPFILES, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(h_wnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(h_wnd, 0x0049 /* WM_COPYGLOBALDATA */, MSGFLT_ALLOW, nullptr);
 
     // Mouse init
     mRawInputDevice[0].usUsagePage = HID_USAGE_PAGE_GENERIC;
