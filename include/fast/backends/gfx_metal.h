@@ -203,6 +203,10 @@ class GfxRenderingAPIMetal final : public GfxRenderingAPI {
     void StartFrame() override;
     void EndFrame() override;
     void SubmitRecorded() override;
+    bool SupportsScreenlessFrames() const override {
+        return true;
+    }
+    void EndFrameScreenless() override;
     void FinishRender() override;
     int CreateFramebuffer() override;
     void UpdateFramebufferParameters(int fb_id, uint32_t width, uint32_t height, uint32_t msaa_level,
@@ -233,6 +237,7 @@ class GfxRenderingAPIMetal final : public GfxRenderingAPI {
 
     /** @brief Begins a new ImGui frame for the Metal renderer bridge. */
     void NewFrame();
+    void ResetFramebufferStates();
     /** @brief Prepares floating-frame state for rendering ImGui draw data. */
     void SetupFloatingFrame();
     /** @brief Renders ImGui draw data using the active Metal command encoder. */

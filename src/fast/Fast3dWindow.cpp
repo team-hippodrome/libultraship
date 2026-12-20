@@ -402,6 +402,16 @@ bool Fast3dWindow::DrawAndRunGraphicsCommands(Gfx* commands, const std::unordere
     return true;
 }
 
+bool Fast3dWindow::DrawOffscreenOnly(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtxReplacements) {
+    if (mPictureOpen || !mRenderingApi->SupportsScreenlessFrames()) {
+        return DrawAndRunGraphicsCommands(commands, mtxReplacements);
+    }
+    mInterpreter->StartFrame(); // (the game frame buffers sized for the window, as BeginPicture does)
+    mInterpreter->Run(commands, mtxReplacements);
+    mInterpreter->EndFrameScreenless();
+    return true;
+}
+
 void Fast3dWindow::HandleEvents() {
     mWindowManagerApi->HandleEvents();
 }

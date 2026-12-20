@@ -8275,6 +8275,12 @@ void Interpreter::EndFrame() {
     }
 }
 
+void Interpreter::EndFrameScreenless() {
+    mRunsThisPicture = 0;
+    gPortReplayFrame = false;
+    mRapi->EndFrameScreenless();
+}
+
 void gfx_set_target_ucode(UcodeHandlers ucode) {
     ucode_handler_index = ucode;
 }

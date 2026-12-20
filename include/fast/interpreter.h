@@ -471,6 +471,8 @@ class Interpreter {
     void ReplayPassStart();
     void ReplayEnd();
     void EndFrame();
+    // PORT: the end of a frame that was drawn without the window (Fast3dWindow::DrawOffscreenOnly)
+    void EndFrameScreenless();
     void HandleWindowEvents();
     bool IsFrameReady();
     bool ViewportMatchesRendererResolution();

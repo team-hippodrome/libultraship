@@ -1147,8 +1147,12 @@ void GfxRenderingAPIMetal::EndFrame() {
     }
 
     mDrawnFramebuffers.clear();
+    ResetFramebufferStates();
+    mFrameAutoreleasePool->release();
+}
 
-    // Cleanup states
+// The per-frame state every frame buffer starts the next frame with.
+void GfxRenderingAPIMetal::ResetFramebufferStates() {
     for (int fb_id = 0; fb_id < (int)mFramebuffers.size(); fb_id++) {
         FramebufferMetal& fb = mFramebuffers[fb_id];
 
@@ -1168,7 +1172,15 @@ void GfxRenderingAPIMetal::EndFrame() {
         fb.mLastDepthMask = -1;
         fb.mLastZmodeDecal = -1;
     }
+}
 
+// PORT: the end of a frame drawn without the screen (SupportsScreenlessFrames): the frame buffers' command buffers are
+// committed (SubmitRecorded) and nothing is presented. EndFrame's work without the screen's.
+void GfxRenderingAPIMetal::EndFrameScreenless() {
+    SubmitRecorded();
+    mDrawnFramebuffers.clear();
+    mCurrentVertexBufferPoolIndex = (mCurrentVertexBufferPoolIndex + 1) % kMaxVertexBufferPoolSize;
+    ResetFramebufferStates();
     mFrameAutoreleasePool->release();
 }
 
