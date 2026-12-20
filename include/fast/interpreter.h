@@ -440,6 +440,8 @@ class Interpreter {
     // PORT: set for a display list that is not the picture's last (RunCommandsIntoNextPicture): it leaves the game
     // frame buffer as it is (no MSAA resolve, no window pass), which the last one does for the picture
     bool mRunNotLast = false;
+    // PORT: draws between G_SETFB and G_RESETFB are walked for their state but not drawn (Fast3dWindow::DrawOffscreenOnly)
+    bool mSkipFrameBufferDrawing = false;
     // PORT: applies the persistent RSP/RDP state changes (segments, texture loads) of a frame that is not drawn.
     bool TrackSegmentsOnly(Gfx* commands); // true: the frame renders off-screen and must be drawn
     // PORT: frame interpolation (src/port/interp.cpp). True when the frame paints the whole screen (a full-screen fill

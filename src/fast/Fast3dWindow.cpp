@@ -407,7 +407,9 @@ bool Fast3dWindow::DrawOffscreenOnly(Gfx* commands, const std::unordered_map<Mtx
         return DrawAndRunGraphicsCommands(commands, mtxReplacements);
     }
     mInterpreter->StartFrame(); // (the game frame buffers sized for the window, as BeginPicture does)
+    mInterpreter->mSkipFrameBufferDrawing = true; // (nobody sees the game's own pictures either: the card models)
     mInterpreter->Run(commands, mtxReplacements);
+    mInterpreter->mSkipFrameBufferDrawing = false;
     mInterpreter->EndFrameScreenless();
     return true;
 }

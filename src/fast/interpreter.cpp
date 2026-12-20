@@ -6365,10 +6365,78 @@ bool gfx_set_timg_otr_filepath_handler_custom(F3DGfx** cmd0) {
     return false;
 }
 
+// PORT: in a frame nobody sees (Fast3dWindow::DrawOffscreenOnly), the pictures the game draws into its own frame buffers
+// (G_SETFB .. G_RESETFB: the port's card models) are not drawn: nothing shows them and nothing reads them back. The
+// commands in between are walked for what a later frame can depend on, as TrackSegmentsOnly does for a frame that is
+// not drawn: segment writes, nested display lists and the texture state. *cmd0 is left on the G_RESETFB.
+static void RunRdpStateHandler(int8_t sop, F3DGfx* cmd); // (after rdpHandlers)
+static bool SkipFrameBufferDrawing(Interpreter* gfx, F3DGfx** cmd0) {
+    std::vector<F3DGfx*> stack;
+    F3DGfx* cmd = *cmd0 + 1;
+    for (int budget = 0; cmd != nullptr && budget < 400000; budget++) {
+        if ((uintptr_t)cmd < 0x100000000ull) {
+            return false;
+        }
+        const uint32_t w0 = (uint32_t)cmd->words.w0;
+        const uintptr_t w1 = cmd->words.w1;
+        const uint8_t op = (uint8_t)(w0 >> 24);
+        const int8_t sop = (int8_t)op;
+        if (stack.empty() && (sop == OTR_G_RESETFB || (sop == OTR_G_SETFB && w1 == 0))) {
+            *cmd0 = cmd; // (the caller steps past it)
+            return true;
+        }
+        if (op > 0x07 && op < 0xD3 && sop != OTR_G_SETFB && sop != OTR_G_RESETFB) {
+            return false; // not a display list command: not what the game's code wrote (give up, draw it)
+        }
+        if (op == 0xDF /* G_ENDDL */) {
+            if (stack.empty()) {
+                return false;
+            }
+            cmd = stack.back();
+            stack.pop_back();
+            continue;
+        }
+        if (op == 0xDE /* G_DL */) {
+            F3DGfx* sub = (F3DGfx*)gfx->SegAddr(w1);
+            if (((w0 >> 16) & 0xFF) == 0) { // call
+                if (sub != nullptr && stack.size() < 64) {
+                    stack.push_back(cmd + 1);
+                    cmd = sub;
+                    continue;
+                }
+            } else { // branch
+                if (sub == nullptr) {
+                    if (stack.empty()) {
+                        return false;
+                    }
+                    cmd = stack.back();
+                    stack.pop_back();
+                } else {
+                    cmd = sub;
+                }
+                continue;
+            }
+        } else if (op == 0xDB /* G_MOVEWORD */ && ((w0 >> 16) & 0xFF) == G_MW_SEGMENT) {
+            const int seg = (int)((w0 & 0xFFFF) / 4);
+            if (seg >= 0 && seg < MAX_SEGMENT_POINTERS) {
+                gfx->mSegmentPointers[seg] = w1;
+            }
+        } else if (op == 0xFD || op == 0xF5 || op == 0xF2 || op == 0xF3 || op == 0xF4 || op == 0xF0) {
+            // G_SETTIMG, G_SETTILE, G_SETTILESIZE, G_LOADBLOCK, G_LOADTILE, G_LOADTLUT: TMEM / tile state
+            RunRdpStateHandler(sop, cmd);
+        }
+        cmd++;
+    }
+    return false;
+}
+
 bool gfx_set_fb_handler_custom(F3DGfx** cmd0) {
     F3DGfx* cmd = *cmd0;
     Interpreter* gfx = sInstance;
     gfx->Flush();
+    if (cmd->words.w1 && gfx->mSkipFrameBufferDrawing && SkipFrameBufferDrawing(gfx, cmd0)) {
+        return false;
+    }
 
     if (cmd->words.w1) {
         gfx->SetFrameBuffer((int32_t)cmd->words.w1, 1.0f);
@@ -6931,6 +6999,12 @@ static constexpr UcodeHandler rdpHandlers = {
     { RDP_G_SETZIMG, { "G_SETZIMG", gfx_set_z_img_handler_rdp } },                            // G_SETZIMG (-2)
     { RDP_G_SETCIMG, { "G_SETCIMG", gfx_set_c_img_handler_rdp } },                            // G_SETCIMG (-1)
 };
+
+static void RunRdpStateHandler(int8_t sop, F3DGfx* cmd) {
+    if (rdpHandlers.contains(sop)) {
+        rdpHandlers.at(sop).second(&cmd);
+    }
+}
 
 static constexpr UcodeHandler otrHandlers = {
     { OTR_G_SETTIMG_OTR_HASH,
