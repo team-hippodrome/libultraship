@@ -41,6 +41,8 @@
 #ifdef _WIN32
 #include <wtypesbase.h> // PORT: lowercase (mingw cross builds)
 #include <windows.h>
+#include <ole2.h>
+#include <shellapi.h>
 #endif
 
 #define GFX_BACKEND_NAME "SDL"
@@ -311,6 +313,20 @@ void GfxWindowBackendSDL::Close() {
 #ifndef WM_GETDPISCALEDSIZE // PORT: Windows 10 message, not declared for older _WIN32_WINNT targets (mingw)
 #define WM_GETDPISCALEDSIZE 0x02E4
 #endif
+// Whether this process runs elevated (as administrator)
+static bool IsProcessElevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elevation = {};
+    DWORD size = 0;
+    const bool elevated =
+        GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) && elevation.TokenIsElevated;
+    CloseHandle(token);
+    return elevated;
+}
+
 static LRESULT CALLBACK gfx_sdl_wnd_proc(HWND h_wnd, UINT message, WPARAM w_param, LPARAM l_param) {
     switch (message) {
         case WM_GETDPISCALEDSIZE:
@@ -442,6 +458,17 @@ void GfxWindowBackendSDL::Init(const char* gameName, const char* gfxApiName, boo
         SDL_GetPointerProperty(SDL_GetWindowProperties(mWnd), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
     SDL_WndProc = SetWindowLongPtr(hwnd, GWLP_WNDPROC, (LONG_PTR)gfx_sdl_wnd_proc);
     SetWindowLongPtr(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    if (IsProcessElevated()) {
+        // Files dragged from Explorer onto an elevated (run as administrator) window: User Interface Privilege
+        // Isolation blocks SDL's OLE drop target across integrity levels, so Explorer showed a "no" cursor. Take
+        // the drop as WM_DROPFILES instead (SDL's window procedure turns it into SDL_EVENT_DROP_FILE), and let
+        // those messages in from the lower-integrity Explorer.
+        RevokeDragDrop(hwnd);
+        DragAcceptFiles(hwnd, TRUE);
+        ChangeWindowMessageFilterEx(hwnd, WM_DROPFILES, MSGFLT_ALLOW, nullptr);
+        ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+        ChangeWindowMessageFilterEx(hwnd, 0x0049 /* WM_COPYGLOBALDATA */, MSGFLT_ALLOW, nullptr);
+    }
 #endif
     Fast::GuiWindowInitData window_impl;
 
