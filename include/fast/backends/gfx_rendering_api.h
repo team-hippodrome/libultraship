@@ -93,6 +93,14 @@ class GfxRenderingAPI {
     // copy out of a frame buffer would run before an earlier one's drawing into it. Immediate APIs need nothing.
     virtual void SubmitRecorded() {
     }
+    // PORT: a frame that is drawn into off-screen frame buffers only (the game's render targets and its picture) and
+    // never shown: no screen pass (no drawable from the swapchain, no ImGui, no present). EndFrameScreenless closes
+    // such a frame as EndFrame closes a shown one. Only backends that say so take part; others draw every frame in full.
+    virtual bool SupportsScreenlessFrames() const {
+        return false;
+    }
+    virtual void EndFrameScreenless() {
+    }
     virtual void FinishRender() = 0;
     virtual int CreateFramebuffer() = 0;
     virtual void UpdateFramebufferParameters(int fb_id, uint32_t width, uint32_t height, uint32_t msaa_level,

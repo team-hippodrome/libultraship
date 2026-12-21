@@ -109,6 +109,10 @@ class Fast3dWindow : public Ship::Window {
     void SetRendererUCode(UcodeHandlers ucode);
     void EnableSRGBMode();
     bool DrawAndRunGraphicsCommands(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtxReplacements);
+    // PORT: runs the display list into the game's frame buffers (the render targets the game reads back, the game's
+    // picture) without the window: no ImGui frame, no swapchain image, no composite, no present. For frames nobody sees
+    // (PORT_NO_RENDER). Draws in full where the renderer cannot (SupportsScreenlessFrames).
+    bool DrawOffscreenOnly(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtxReplacements);
     // PORT: runs a display list into the game's frame buffers as part of the next picture, which has not been shown
     // yet (it begins here if needed); the next DrawAndRunGraphicsCommands adds its own display list and shows the
     // picture. Nothing is presented for this one: no window pass, no swap, no wait for a refresh.
