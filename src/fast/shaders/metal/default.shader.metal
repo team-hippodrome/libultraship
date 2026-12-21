@@ -342,7 +342,7 @@ fragment FragOut fragmentShader(
             float final_alpha8 = floor(texel.w * 255.0 + 0.5);
             float final_alpha_dither = 0.0;
             @if(o_standard_alpha_dither_pattern)
-                int2 blend_pixel = int2(floor(in.position.xy * frameUniforms.noiseScale));
+                int2 blend_pixel = int2(floor(in.position.xy));
                 @if(o_standard_alpha_dither_bayer)
                     const int blend_dither_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
                 @else
@@ -354,7 +354,7 @@ fragment FragOut fragmentShader(
                 @end
             @end
             @if(o_standard_alpha_dither_noise)
-                final_alpha_dither = floor(random(float3(floor(in.position.xy * frameUniforms.noiseScale), float(frameUniforms.frameCount))) * 8.0);
+                final_alpha_dither = floor(random(float3(floor(in.position.xy), float(frameUniforms.frameCount))) * 8.0);
             @end
             final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
             texel.w = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
@@ -364,7 +364,7 @@ fragment FragOut fragmentShader(
             // five color bits after each blend, before the next primitive reads it.
             float3 rgba16_dither = float3(0.0);
             @if(o_rgba16_dither_pattern)
-                int2 store_pixel = int2(floor(in.position.xy * frameUniforms.noiseScale));
+                int2 store_pixel = int2(floor(in.position.xy));
                 @if(o_rgba16_dither_bayer)
                     const int store_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
                 @else
@@ -373,7 +373,7 @@ fragment FragOut fragmentShader(
                 rgba16_dither = float3(float(store_matrix[(store_pixel.y & 3) * 4 + (store_pixel.x & 3)]));
             @end
             @if(o_rgba16_dither_noise)
-                uint store_noise = uint(floor(random(float3(floor(in.position.xy * frameUniforms.noiseScale), float(frameUniforms.frameCount))) * 512.0));
+                uint store_noise = uint(floor(random(float3(floor(in.position.xy), float(frameUniforms.frameCount))) * 512.0));
                 rgba16_dither = float3(store_noise & 7, (store_noise >> 3) & 7, (store_noise >> 6) & 7);
             @end
             float3 memory8 = floor(saturate(framebuffer_color.xyz) * 255.0 + 0.5);

@@ -337,7 +337,7 @@
                 float final_alpha8 = floor(texel.a * 255.0 + 0.5);
                 float final_alpha_dither = 0.0;
                 @if(o_standard_alpha_dither_pattern)
-                    ivec2 blend_pixel = ivec2(floor(gl_FragCoord.xy * noise_scale));
+                    ivec2 blend_pixel = ivec2(floor(gl_FragCoord.xy));
                     @if(o_standard_alpha_dither_bayer)
                         const int blend_dither_matrix[16] = int[16](0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2);
                     @else
@@ -349,7 +349,7 @@
                     @end
                 @end
                 @if(o_standard_alpha_dither_noise)
-                    final_alpha_dither = floor(random(vec3(floor(gl_FragCoord.xy * noise_scale), float(frame_count))) * 8.0);
+                    final_alpha_dither = floor(random(vec3(floor(gl_FragCoord.xy), float(frame_count))) * 8.0);
                 @end
                 final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
                 texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
