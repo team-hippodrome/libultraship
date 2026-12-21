@@ -2703,9 +2703,13 @@ void GfxRenderingAPIVK::UpdateFramebufferParameters(int fbId, uint32_t width, ui
     }
 
     if (msaaLevel > 1) {
+        // Not transient: every pass loads the picture kept here, and frame interpolation copies it away and back
+        // (CopyFramebufferInStream), which needs the transfer usages. A copy without them is undefined: on NVIDIA the
+        // restored picture showed garbage wherever the frame did not redraw it.
         CreateImage(width, height, (VkSampleCountFlagBits)msaaLevel, mSwapchainFormat,
-                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, fb.mMsaaImage,
-                    fb.mMsaaMemory);
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                        VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                    fb.mMsaaImage, fb.mMsaaMemory);
         fb.mMsaaView = CreateImageView(fb.mMsaaImage, mSwapchainFormat, VK_IMAGE_ASPECT_COLOR_BIT);
         TransitionToGeneral(cmd, fb.mMsaaImage, VK_IMAGE_ASPECT_COLOR_BIT);
         if (has_depth_buffer) {
