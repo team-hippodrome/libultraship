@@ -309,6 +309,7 @@ static bool RttStampValid(uintptr_t addr, const RttInfo& info) {
 struct RttPendingRead {
     uintptr_t addr;
     uint32_t w, h;
+    uint32_t readW, readH; // the GPU target's size: larger than w x h for a high-resolution target (sHiResRtt)
     uint32_t stamp[4]; // the target's stamp when the readback began: RDRAM must still hold it when it is written
     void* token;
 };
@@ -319,12 +320,37 @@ static void RttFinishReadbacks() {
     if (sRttPending.empty()) {
         return;
     }
-    static std::vector<uint16_t> buf;
+    static std::vector<uint16_t> buf, big;
     std::vector<RttPendingRead> pending;
     pending.swap(sRttPending);
     for (auto& r : pending) {
         buf.assign((size_t)r.w * r.h, 0);
-        sRttPendingApi->FinishReadFramebuffer(r.token, buf.data());
+        if (r.readW == r.w && r.readH == r.h) {
+            sRttPendingApi->FinishReadFramebuffer(r.token, buf.data());
+        } else {
+            // a high-resolution target: RDRAM gets the picture at the game's size, each pixel the average of its block
+            big.assign((size_t)r.readW * r.readH, 0);
+            sRttPendingApi->FinishReadFramebuffer(r.token, big.data());
+            for (uint32_t y = 0; y < r.h; y++) {
+                const uint32_t y0 = y * r.readH / r.h, y1 = std::max(y0 + 1, (y + 1) * r.readH / r.h);
+                for (uint32_t x = 0; x < r.w; x++) {
+                    const uint32_t x0 = x * r.readW / r.w, x1 = std::max(x0 + 1, (x + 1) * r.readW / r.w);
+                    uint32_t sr = 0, sg = 0, sb = 0, sa = 0, n = 0;
+                    for (uint32_t yy = y0; yy < y1; yy++) {
+                        for (uint32_t xx = x0; xx < x1; xx++) {
+                            const uint16_t v = big[(size_t)yy * r.readW + xx];
+                            sr += v >> 11;
+                            sg += (v >> 6) & 31;
+                            sb += (v >> 1) & 31;
+                            sa += v & 1;
+                            n++;
+                        }
+                    }
+                    buf[(size_t)y * r.w + x] = (uint16_t)(((sr + n / 2) / n) << 11 | ((sg + n / 2) / n) << 6 |
+                                                          ((sb + n / 2) / n) << 1 | (sa * 2 >= n ? 1 : 0));
+                }
+            }
+        }
         uint8_t* dst = (uint8_t*)r.addr;
         if (memcmp(dst, r.stamp, sizeof(r.stamp)) != 0) {
             continue; // the memory was reused in the meantime: it is not the target's any more
@@ -435,6 +461,12 @@ static bool RttLookup(const void* addr, RttInfo* out, float* rowOff, float* colO
 }
 extern "C" int Port_ViFrameBufferState(const void* addr);
 static uintptr_t sPendingOffscreenAddr = 0;
+// Small render targets (pictures the game draws to use as textures, like portraits) drawn at the window's resolution
+// instead of the N64's, so they stay sharp when shown magnified. Their RDRAM copy keeps the game's size.
+static bool sHiResRtt = false;
+extern "C" void gfx_set_hires_render_targets(bool enabled) {
+    sHiResRtt = enabled;
+}
 // A loaded image needs preservation only when the game blends into its CPU pixels (G_NOOP 0x51).
 static bool sPreserveNextColorImage = false;
 static uint32_t sColorImageWidth = 0, sColorImageSiz = 0; // the colour image's width in pixels and texel size
@@ -3931,7 +3963,15 @@ void Interpreter::GfxDpSetScissor(uint32_t mode, uint32_t ulx, uint32_t uly, uin
     if (sPendingOffscreenAddr != 0) {
         uint32_t w = sPendingOffscreenWidth, h = (lry - uly) / 4;
         if (h == 0) h = 16;
-        int id = CreateFrameBuffer(w, h, w, h, false, false);
+        int id;
+        // the window's scale over the N64's 240 lines, the same on both axes
+        const float scale = mCurDimensions.height / 240.0f;
+        if (sHiResRtt && w < 320 && scale > 1.0f) {
+            const uint32_t nativeW = 2 * (uint32_t)lroundf(mCurDimensions.width / scale / 2.0f);
+            id = CreateFrameBuffer(w, h, nativeW, 240, true, true);
+        } else {
+            id = CreateFrameBuffer(w, h, w, h, false, false);
+        }
         mRapi->SetFramebufferReadback(id);
         RttApplyForgets();
         RttForgetOverlapping(sPendingOffscreenAddr, sPendingOffscreenAddr + (uintptr_t)w * h * 2);
@@ -4346,7 +4386,20 @@ void Interpreter::RttInitialize(int id, uintptr_t address, uint32_t width, uint3
         pixels[i * 4 + 2] = SCALE_5_8((value >> 1) & 31);
         pixels[i * 4 + 3] = (value & 1) ? 255 : 0;
     }
-    mRapi->InitializeFramebuffer(id, width, height, pixels.data());
+    const auto fb = mFrameBuffers.find(id);
+    if (fb != mFrameBuffers.end() && (fb->second.applied_width != width || fb->second.applied_height != height)) {
+        // a high-resolution target (sHiResRtt): each RDRAM pixel fills its block
+        const uint32_t bw = fb->second.applied_width, bh = fb->second.applied_height;
+        std::vector<uint8_t> scaled((size_t)bw * bh * 4);
+        for (uint32_t y = 0; y < bh; y++) {
+            for (uint32_t x = 0; x < bw; x++) {
+                memcpy(&scaled[((size_t)y * bw + x) * 4], &pixels[((size_t)(y * height / bh) * width + x * width / bw) * 4], 4);
+            }
+        }
+        mRapi->InitializeFramebuffer(id, bw, bh, scaled.data());
+    } else {
+        mRapi->InitializeFramebuffer(id, width, height, pixels.data());
+    }
     if (trace) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         fprintf(stderr, "[rtt-init] %ux%u %.3f ms\n", width, height, ms);
@@ -4970,7 +5023,10 @@ void Interpreter::RttReadback() {
     r.w = it->second.w;
     r.h = it->second.h;
     memcpy(r.stamp, it->second.stamp, sizeof(r.stamp));
-    r.token = mRapi->BeginReadFramebuffer(it->second.fb, r.w, r.h);
+    const auto fb = mFrameBuffers.find(it->second.fb);
+    r.readW = fb != mFrameBuffers.end() ? fb->second.applied_width : r.w;
+    r.readH = fb != mFrameBuffers.end() ? fb->second.applied_height : r.h;
+    r.token = mRapi->BeginReadFramebuffer(it->second.fb, r.readW, r.readH);
     sRttPendingApi = mRapi;
     sRttPending.push_back(r);
     if (sync) {
