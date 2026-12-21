@@ -1291,10 +1291,15 @@ void Interpreter::TextureCacheDelete(const uint8_t* origAddr) {
 // loaded_texture when it looks like real per-line info (differs from total size).
 // Fall back to the TMEM tile stride when loaded sizes match total (LoadBlock with
 // width=1, where line_size == full_image_line_size == size).
+// A load shorter than one tile line (a LoadBlock of a single texel, say) is one partial row: without this cap its height
+// came out as 0 and the texture was empty, where the RDP samples the texels that were loaded.
 static uint32_t GetEffectiveLineSize(uint32_t lineSizeBytes, uint32_t fullImageLineSizeBytes, uint32_t sizeBytes,
                                      uint32_t tileLineSizeBytes) {
     if ((lineSizeBytes != sizeBytes || fullImageLineSizeBytes != sizeBytes) && lineSizeBytes > 0) {
         return lineSizeBytes;
+    }
+    if (sizeBytes > 0 && tileLineSizeBytes > sizeBytes) {
+        return sizeBytes;
     }
     return tileLineSizeBytes;
 }
@@ -3384,6 +3389,9 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
 
             if (line_size == 0) {
                 line_size = 1;
+            }
+            if (tex_size_bytes > 0 && line_size > tex_size_bytes) {
+                line_size = tex_size_bytes; // a load shorter than one tile line: one partial row (GetEffectiveLineSize)
             }
 
             tex_height[i] = tex_size_bytes / line_size;
