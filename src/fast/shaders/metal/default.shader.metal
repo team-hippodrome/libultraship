@@ -340,52 +340,36 @@ fragment FragOut fragmentShader(
         // A final forced standard blend uses 5-bit factors; opaque alpha bypasses it.
         @if(o_standard_blend_alpha_5bit)
             float final_alpha8 = floor(texel.w * 255.0 + 0.5);
-            float final_alpha_dither = 0.0;
-            @if(o_standard_alpha_dither_pattern)
-                int2 blend_pixel = int2(floor(in.position.xy * frameUniforms.noiseScale));
-                @if(o_standard_alpha_dither_bayer)
-                    const int blend_dither_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
-                @else
-                    const int blend_dither_matrix[16] = {0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0};
-                @end
-                final_alpha_dither = float(blend_dither_matrix[(blend_pixel.y & 3) * 4 + (blend_pixel.x & 3)]);
-                @if(o_standard_alpha_dither_invert)
-                    final_alpha_dither = 7.0 - final_alpha_dither;
-                @end
+            @if(o_standard_alpha_dither_pattern || o_standard_alpha_dither_noise)
+                // The RDP adds a 0..7 dither (pattern or noise) to the alpha before taking its top five bits, and the
+                // VI's dither filter then averages neighbouring pixels: draw that average weight, not the raw per-pixel
+                // pattern, which shows as a fine checkerboard at the port's resolutions.
+                float final_weight = 0.0;
+                for (int d = 0; d < 8; d++) {
+                    float dithered_alpha8 = min(final_alpha8 + float(d), 255.0);
+                    final_weight += dithered_alpha8 >= 255.0 ? 1.0 : floor(dithered_alpha8 / 8.0) / 32.0;
+                }
+                texel.w = final_weight / 8.0;
+            @else
+                texel.w = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
             @end
-            @if(o_standard_alpha_dither_noise)
-                final_alpha_dither = floor(random(float3(floor(in.position.xy * frameUniforms.noiseScale), float(frameUniforms.frameCount))) * 8.0);
-            @end
-            final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
-            texel.w = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
         @end
         @if(o_rgba16_blend_store)
             // Read/write the same attachment in primitive order. The RDP stores
             // five color bits after each blend, before the next primitive reads it.
-            float3 rgba16_dither = float3(0.0);
-            @if(o_rgba16_dither_pattern)
-                int2 store_pixel = int2(floor(in.position.xy * frameUniforms.noiseScale));
-                @if(o_rgba16_dither_bayer)
-                    const int store_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
-                @else
-                    const int store_matrix[16] = {0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0};
-                @end
-                rgba16_dither = float3(float(store_matrix[(store_pixel.y & 3) * 4 + (store_pixel.x & 3)]));
-            @end
-            @if(o_rgba16_dither_noise)
-                uint store_noise = uint(floor(random(float3(floor(in.position.xy * frameUniforms.noiseScale), float(frameUniforms.frameCount))) * 512.0));
-                rgba16_dither = float3(store_noise & 7, (store_noise >> 3) & 7, (store_noise >> 6) & 7);
-            @end
+            // With colour dither on, the RDP adds a 0..7 dither (pattern or noise) before keeping five bits, and the VI's
+            // dither filter averages neighbouring pixels again. That average is the 8-bit value itself (up to the top
+            // five-bit step): store it rather than the raw per-pixel pattern, which shows as a fine checkerboard.
             float3 memory8 = floor(saturate(framebuffer_color.xyz) * 255.0 + 0.5);
             float3 memory5 = floor(memory8 / 8.0) * 8.0;
             @if(o_rgba16_dither_enabled)
-                memory5 = min(float3(248.0), memory5 + step(rgba16_dither + 1.0, memory8 - memory5) * 8.0);
+                memory5 = min(float3(248.0), memory8);
             @end
             float3 source8 = floor(saturate(texel.xyz) * 255.0 + 0.5);
             float3 blended8 = floor(source8 * texel.w + memory5 * (1.0 - texel.w));
             float3 stored5 = floor(blended8 / 8.0) * 8.0;
             @if(o_rgba16_dither_enabled)
-                stored5 = min(float3(248.0), stored5 + step(rgba16_dither + 1.0, blended8 - stored5) * 8.0);
+                stored5 = min(float3(248.0), blended8);
             @end
             out.color = float4(stored5 / 255.0, 1.0);
         @else

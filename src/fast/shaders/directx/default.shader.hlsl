@@ -370,24 +370,19 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
         // A final forced standard blend uses 5-bit factors; opaque alpha bypasses it.
         @if(o_standard_blend_alpha_5bit)
             float final_alpha8 = floor(texel.a * 255.0 + 0.5);
-            float final_alpha_dither = 0.0;
-            @if(o_standard_alpha_dither_pattern)
-                int2 blend_pixel = int2(floor(screenSpace.xy * noise_scale));
-                @if(o_standard_alpha_dither_bayer)
-                    const int blend_dither_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
-                @else
-                    const int blend_dither_matrix[16] = {0, 6, 1, 7, 4, 2, 5, 3, 3, 5, 2, 4, 7, 1, 6, 0};
-                @end
-                final_alpha_dither = float(blend_dither_matrix[(blend_pixel.y & 3) * 4 + (blend_pixel.x & 3)]);
-                @if(o_standard_alpha_dither_invert)
-                    final_alpha_dither = 7.0 - final_alpha_dither;
-                @end
+            @if(o_standard_alpha_dither_pattern || o_standard_alpha_dither_noise)
+                // The RDP adds a 0..7 dither (pattern or noise) to the alpha before taking its top five bits, and the
+                // VI's dither filter then averages neighbouring pixels: draw that average weight, not the raw per-pixel
+                // pattern, which shows as a fine checkerboard at the port's resolutions.
+                float final_weight = 0.0;
+                for (int d = 0; d < 8; d++) {
+                    float dithered_alpha8 = min(final_alpha8 + float(d), 255.0);
+                    final_weight += dithered_alpha8 >= 255.0 ? 1.0 : floor(dithered_alpha8 / 8.0) / 32.0;
+                }
+                texel.a = final_weight / 8.0;
+            @else
+                texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
             @end
-            @if(o_standard_alpha_dither_noise)
-                final_alpha_dither = floor(random(float3(floor(screenSpace.xy * noise_scale), float(noise_frame))) * 8.0);
-            @end
-            final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
-            texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
         @end
     @end
 

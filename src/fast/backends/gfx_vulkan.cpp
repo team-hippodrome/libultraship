@@ -221,8 +221,6 @@ std::string GfxRenderingAPIVK::BuildShaderSource(const CCFeatures& ccFeatures, b
         { "o_standard_blend_alpha_5bit", ccFeatures.opt_standard_blend_alpha_5bit },
         { "o_standard_alpha_dither_pattern", (ccFeatures.standard_blend_alpha_dither & 3) < 2 },
         { "o_standard_alpha_dither_noise", (ccFeatures.standard_blend_alpha_dither & 3) == 2 },
-        { "o_standard_alpha_dither_invert", (ccFeatures.standard_blend_alpha_dither & 3) == 1 },
-        { "o_standard_alpha_dither_bayer", (ccFeatures.standard_blend_alpha_dither & 4) != 0 },
         { "o_invisible", ccFeatures.opt_invisible },
         { "o_grayscale", ccFeatures.opt_grayscale },
         { "o_prim_depth", ccFeatures.opt_prim_depth },

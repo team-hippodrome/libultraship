@@ -1674,8 +1674,6 @@ std::string gfx_direct3d_common_build_shader(size_t& numFloats, const CCFeatures
         { "o_standard_blend_alpha_5bit", cc_features.opt_standard_blend_alpha_5bit },
         { "o_standard_alpha_dither_pattern", (cc_features.standard_blend_alpha_dither & 3) < 2 },
         { "o_standard_alpha_dither_noise", (cc_features.standard_blend_alpha_dither & 3) == 2 },
-        { "o_standard_alpha_dither_invert", (cc_features.standard_blend_alpha_dither & 3) == 1 },
-        { "o_standard_alpha_dither_bayer", (cc_features.standard_blend_alpha_dither & 4) != 0 },
         { "o_invisible", cc_features.opt_invisible },
         { "o_grayscale", cc_features.opt_grayscale },
         { "o_prim_depth", cc_features.opt_prim_depth },
