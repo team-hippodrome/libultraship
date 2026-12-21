@@ -372,7 +372,7 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
             float final_alpha8 = floor(texel.a * 255.0 + 0.5);
             float final_alpha_dither = 0.0;
             @if(o_standard_alpha_dither_pattern)
-                int2 blend_pixel = int2(floor(screenSpace.xy * noise_scale));
+                int2 blend_pixel = int2(floor(screenSpace.xy));
                 @if(o_standard_alpha_dither_bayer)
                     const int blend_dither_matrix[16] = {0, 4, 1, 5, 4, 0, 5, 1, 3, 7, 2, 6, 7, 3, 6, 2};
                 @else
@@ -384,7 +384,7 @@ PSOutput PSMain(PSInput input, float4 screenSpace : SV_Position) {
                 @end
             @end
             @if(o_standard_alpha_dither_noise)
-                final_alpha_dither = floor(random(float3(floor(screenSpace.xy * noise_scale), float(noise_frame))) * 8.0);
+                final_alpha_dither = floor(random(float3(floor(screenSpace.xy), float(noise_frame))) * 8.0);
             @end
             final_alpha8 = min(final_alpha8 + final_alpha_dither, 255.0);
             texel.a = final_alpha8 >= 255.0 ? 1.0 : floor(final_alpha8 / 8.0) / 32.0;
