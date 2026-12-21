@@ -642,6 +642,7 @@ class Interpreter {
     uintptr_t mSegmentPointers[MAX_SEGMENT_POINTERS]{};
 
     bool mFbActive{};
+    bool mDepthWritten{}; // a draw may have written depth since the last whole depth clear
     bool mInRspClip{};   // GfxSpTri1 is drawing the pieces of a triangle it clipped
     bool mRendersToFb{}; // game_renders_to_framebuffer;
     std::map<int, FBInfo>::iterator mActiveFrameBuffer;
