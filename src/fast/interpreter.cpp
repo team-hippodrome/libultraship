@@ -3060,6 +3060,9 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
     bool prim_depth_enabled = (mRdp->other_mode_l & G_ZS_PRIM) != 0;
     bool depth_test = (zbuffer_enabled || prim_depth_enabled) && (mRdp->other_mode_l & Z_CMP) == Z_CMP;
     bool depth_mask = (mRdp->other_mode_l & Z_UPD) == Z_UPD;
+    if (depth_mask) {
+        mDepthWritten = true;
+    }
     uint8_t depth_test_and_mask = (depth_test ? 1 : 0) | (depth_mask ? 2 : 0);
     if (depth_test_and_mask != mRenderingState.depth_test_and_mask) {
         Flush();
@@ -4894,10 +4897,17 @@ void Interpreter::GfxDpFillRectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
                 (unsigned long long)mRdp->combine_mode, mRdp->prim_color.r, mRdp->prim_color.g, mRdp->prim_color.b, mRdp->prim_color.a,
                 mRdp->env_color.r, mRdp->env_color.g, mRdp->env_color.b, mRdp->env_color.a);
     if (mRdp->color_image_address == mRdp->z_buf_address) {
-        // Fullscreen Z clears are redundant — already done by glClear at frame start.
+        // A fullscreen Z clear before anything wrote depth is redundant: glClear did it at frame start. One later in
+        // the frame (a game that draws a 3D scene, then clears depth and draws models over it, like a mini-game's
+        // instructions panel in front of its track) must clear: otherwise the scene's depth hides parts of the models.
         bool isFullScreen = (ulx <= 0 && uly <= 0 && lrx >= (int32_t)(mNativeDimensions.width - 1) * 4 &&
                              lry >= (int32_t)(mNativeDimensions.height - 1) * 4);
         if (isFullScreen) {
+            if (mDepthWritten) {
+                Flush();
+                mRapi->ClearFramebuffer(false, true);
+                mDepthWritten = false;
+            }
             return;
         }
 
@@ -8285,6 +8295,7 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
     // Keep the colour (menus draw their static background only in the first frames of a screen).
     static const bool sClearEach = getenv("PORT_CLEAR_EACH_FRAME") != nullptr; // debug: old behaviour
     mRapi->ClearFramebuffer(!mRendersToFb || sClearEach, true);
+    mDepthWritten = false;
     mRdp->viewport_or_scissor_changed = true;
     mRenderingState.viewport = {};
     mRenderingState.scissor = {};
