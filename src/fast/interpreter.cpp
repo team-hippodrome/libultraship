@@ -5227,7 +5227,11 @@ void Interpreter::GfxDpSetColorImage(uint32_t format, uint32_t size, uint32_t wi
     // Stadium switches between 320x240 and 640x480 (hi-res) color images; the native coordinate space of
     // texture rectangles, fills and scissors follows the framebuffer width.
     static const bool fixedNative = getenv("PORT_NATIVE_W") != nullptr;
-    if (!fixedNative && !mFbActive && address != mRdp->z_buf_address) {
+    // PORT: a depth buffer selected as the colour image (to clear it) does not count. A shown frame buffer does, even when
+    // it was the last depth buffer: the Gallery's enlarge screen borrows its frame buffer as the photo's depth buffer, then
+    // shows the photo in it. A 320-wide picture drawn in between left 320x240 set, and the photo came out 2x zoomed.
+    const bool depthOnly = address == mRdp->z_buf_address && Port_ViFrameBufferState(address) != 1;
+    if (!fixedNative && !mFbActive && !depthOnly) {
         mNativeDimensions.width = pixelWidth > 400 ? 640 : 320;
         mNativeDimensions.height = pixelWidth > 400 ? 480 : 240;
     }
