@@ -5107,6 +5107,9 @@ void Interpreter::GfxDpSetColorImage(uint32_t format, uint32_t size, uint32_t wi
             mNativeDimensions.width = 640;
             mNativeDimensions.height = 480;
         }
+        // Before the lookup: RttReadback below applies the queued forgets too, so a target found here could be dropped
+        // while it is being drawn to, and its new picture would never be read back.
+        RttSyncForgets();
         auto it = sOffscreenFbs.find((uintptr_t)address);
         if (it != sOffscreenFbs.end()) {
             // PORT: the CPU has overwritten the target's stamp since it was last drawn (Zero clears a Pokémon icon's
