@@ -4223,6 +4223,9 @@ void Interpreter::GfxDpLoadBlock(uint8_t tile, uint32_t uls, uint32_t ult, uint3
                 r->oddRowsSwapped = true;
             }
         }
+    } else {
+        // a resource is read in place, but it still overwrites the RAM textures loaded there
+        TmemForget(mRdp->texture_tile[tile].tmem * 8, orig_size_bytes);
     }
     // fprintf(stderr, "GfxDpLoadBlock: line_size = 0x%x; orig = 0x%x; bpp=%d; lrs=%d\n", size_bytes,
     // orig_size_bytes,
@@ -4307,6 +4310,9 @@ void Interpreter::GfxDpLoadTile(uint8_t tile, uint32_t uls, uint32_t ult, uint32
         mRdp->loaded_texture[slot].addr = TmemLoad(mRdp->texture_tile[tile].tmem, mRdp->texture_to_load.addr + start_offset_bytes,
                                                    tile_line_size_bytes, full_image_line_size_bytes, rows);
         mRdp->loaded_texture[slot].full_image_line_size_bytes = tile_line_size_bytes;
+    } else if (mRdp->texture_to_load.raw_tex_metadata.resource != nullptr) {
+        // a resource is read in place, but it still overwrites the RAM textures loaded there
+        TmemForget(mRdp->texture_tile[tile].tmem * 8, orig_size_bytes);
     }
 
     const std::string_view texPath =
