@@ -7597,6 +7597,10 @@ static bool sOpLog = getenv("PORT_OPLOG") != nullptr;
 static int sOpHist[256];
 static int sOpFrames = 0;
 
+// PORT: the amount of drawing (triangle and rectangle commands) in the last frame of each N64 frame buffer, drawn or
+// skipped (TrackSegmentsOnly, NoteFrameDraws)
+static std::unordered_map<uintptr_t, uint32_t> sLastDrawsPerBuffer;
+
 static F3DGfx* sLastCmd = nullptr;
 bool Interpreter::TrackSegmentsOnly(Gfx* commands) {
     static const bool sFillLog = getenv("PORT_TRACE_FILL") != nullptr; // debug: fill rectangles seen by the state pass
@@ -7697,13 +7701,60 @@ bool Interpreter::TrackSegmentsOnly(Gfx* commands) {
     // so the amount of drawing changes there. Steady animation (the same amount every frame) is still skipped.
     // Tracked per N64 frame buffer (each has its own persistent target): a frame whose buffer last got the same amount
     // of drawing repaints the same things (steady animation) and can be skipped.
-    static std::unordered_map<uintptr_t, uint32_t> sLastDrawsPerBuffer;
     uint32_t& last = sLastDrawsPerBuffer[cimg];
     bool mustDraw = !fullFill && draws > 0 && draws != last && !sSkipAll;
     last = draws;
     if (PortTraceFill()) fprintf(stderr, "[fill] frame full=%d draws=%u must=%d\n", (int)fullFill, draws, (int)mustDraw);
     sLastDraws = draws;
     return mustDraw;
+}
+
+// PORT: records a drawn frame's amount of drawing for TrackSegmentsOnly, counted by the same walk (read-only: the
+// segment table is restored). Without it the state pass compared a frame with the last one it had seen itself, however
+// old: a screen opened a second time paints its background with as many commands as the first time, so that paint
+// passed for steady animation and was skipped, and one of the two frame buffers never got the background.
+void Interpreter::NoteFrameDraws(Gfx* commands) {
+    uintptr_t savedSegments[MAX_SEGMENT_POINTERS];
+    memcpy(savedSegments, mSegmentPointers, sizeof(savedSegments));
+    std::vector<F3DGfx*> stack;
+    F3DGfx* cmd = (F3DGfx*)commands;
+    uintptr_t cimg = 0;
+    uint32_t draws = 0;
+    for (int budget = 0; (uintptr_t)cmd >= 0x100000000ull && budget < 400000; budget++) {
+        const uint32_t w0 = (uint32_t)cmd->words.w0;
+        const uintptr_t w1 = cmd->words.w1;
+        const uint8_t op = (uint8_t)(w0 >> 24);
+        F3DGfx* const sub = op == 0xDE /* G_DL */ ? (F3DGfx*)SegAddr(w1) : nullptr;
+        const bool branch = op == 0xDE && ((w0 >> 16) & 0xFF) != 0;
+        if (op == 0xDF /* G_ENDDL */ || (op > 0x07 && op < 0xD3) || (branch && sub == nullptr)) {
+            if (stack.empty()) {
+                break;
+            }
+            cmd = stack.back();
+            stack.pop_back();
+            continue;
+        }
+        if (branch || (sub != nullptr && stack.size() < 64)) {
+            if (!branch) {
+                stack.push_back(cmd + 1);
+            }
+            cmd = sub;
+            continue;
+        }
+        if (op == 0xDB /* G_MOVEWORD */ && ((w0 >> 16) & 0xFF) == G_MW_SEGMENT) {
+            const int seg = (int)((w0 & 0xFFFF) / 4);
+            if (seg >= 0 && seg < MAX_SEGMENT_POINTERS) {
+                mSegmentPointers[seg] = w1;
+            }
+        } else if (op == 0xFF /* G_SETCIMG */) {
+            cimg = (uintptr_t)SegAddr(w1);
+        } else if (op == 0x05 || op == 0x06 || op == 0x07 || op == 0xE4 || op == 0xE5 || op == 0xF6) {
+            draws++; // G_TRI1, G_TRI2, G_QUAD, G_TEXRECT, G_TEXRECTFLIP, G_FILLRECT
+        }
+        cmd++;
+    }
+    memcpy(mSegmentPointers, savedSegments, sizeof(savedSegments));
+    sLastDrawsPerBuffer[cimg] = draws;
 }
 
 // PORT: frame interpolation (see ReplayBegin in interpreter.h)
@@ -8269,6 +8320,9 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
         sUploadTiming = {};
         sDrawTiming = {};
         sShaderTiming = {};
+    }
+    if (!mReplayPass) {
+        NoteFrameDraws(commands);
     }
     sMarginsClearedThisRun = false;
     // (the margin clear's edge band, GfxDpSetColorImage: only on frames that repaint the whole screen)
