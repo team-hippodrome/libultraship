@@ -684,5 +684,11 @@ extern "C" void gfx_texture_cache_clear();
 extern "C" void gfx_shader_cache_clear();
 // Draws small render targets (pictures used as textures) at the window's resolution instead of the N64's.
 extern "C" void gfx_set_hires_render_targets(bool enabled);
+// Offers every decoded texture (RGBA8, on the render thread) to the port before it goes to the graphics API. The
+// callback returns true after pointing pixels at its own picture and setting width and height to that picture's size;
+// the picture only has to last until the callback runs again. Texture coordinates and the texture cache keep using the
+// original size, so the replacement may be any size. nullptr turns it off; textures already in the cache stay as they are.
+typedef bool (*GfxTextureReplacer)(const uint8_t** pixels, uint32_t* width, uint32_t* height);
+extern "C" void gfx_set_texture_replacer(GfxTextureReplacer replacer);
 extern "C" int gfx_create_framebuffer(uint32_t width, uint32_t height, uint32_t native_width, uint32_t native_height,
                                       uint8_t resize, bool forceFixedAspect = false);

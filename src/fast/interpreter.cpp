@@ -1,5 +1,6 @@
 #define NOMINMAX
 
+#include <atomic>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -799,6 +800,7 @@ struct TimeRenderCall {
 RenderTiming sUploadTiming, sDrawTiming, sShaderTiming;
 size_t sTriangleCount = 0;
 thread_local TextureCacheValue* sTextureUploadTarget = nullptr;
+std::atomic<GfxTextureReplacer> sTextureReplacer{ nullptr }; // (gfx_set_texture_replacer)
 
 struct TextureUploadScope {
     TextureCacheValue* previous;
@@ -811,6 +813,17 @@ struct TextureUploadScope {
 void UploadTimed(Fast::GfxRenderingAPI* api, const uint8_t* pixels, uint32_t width, uint32_t height) {
     TimeRenderCall timer(sUploadTiming);
     if (sTextureUploadTarget != nullptr) {
+        if (GfxTextureReplacer replacer = sTextureReplacer.load(std::memory_order_acquire)) {
+            const uint8_t* replaced = pixels;
+            uint32_t replacedWidth = width, replacedHeight = height;
+            if (replacer(&replaced, &replacedWidth, &replacedHeight)) {
+                pixels = replaced;
+                width = replacedWidth;
+                height = replacedHeight;
+            }
+        }
+        // The size that is really uploaded: a replacement of another size is left out of the texture coordinate
+        // precision grid, which counts uploaded texels (the draw code compares these with the tile's size)
         sTextureUploadTarget->uploaded_width = width;
         sTextureUploadTarget->uploaded_height = height;
     }
@@ -8788,6 +8801,10 @@ extern "C" int gfx_create_framebuffer(uint32_t width, uint32_t height, uint32_t 
                                       uint8_t resize, bool forceFixedAspect) {
     return Fast::sInstance->CreateFrameBuffer(width, height, native_width, native_height, resize,
                                                            forceFixedAspect);
+}
+
+extern "C" void gfx_set_texture_replacer(GfxTextureReplacer replacer) {
+    Fast::sTextureReplacer.store(replacer, std::memory_order_release);
 }
 
 extern "C" void gfx_texture_cache_clear() {
