@@ -444,6 +444,7 @@ class Interpreter {
     bool mSkipFrameBufferDrawing = false;
     // PORT: applies the persistent RSP/RDP state changes (segments, texture loads) of a frame that is not drawn.
     bool TrackSegmentsOnly(Gfx* commands); // true: the frame renders off-screen and must be drawn
+    void NoteFrameDraws(Gfx* commands); // a drawn frame's amount of drawing, for TrackSegmentsOnly
     // PORT: frame interpolation (src/port/interp.cpp). True when the frame paints the whole screen (a full-screen fill
     // rectangle into a frame buffer), so drawing it again shows the same picture whatever the frame buffer held before.
     bool FrameRepaintsScreen(Gfx* commands);
