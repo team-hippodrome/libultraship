@@ -387,9 +387,11 @@ std::string GfxRenderingAPIOGL::BuildFsShader(const CCFeatures& cc_features) {
         { "vOutColor", "vOutColor" },
 #elif defined(USE_OPENGLES)
         { "dual_source", DualSource() },
+        // highp, as on desktop: the shader divides its inputs by w, and mediump is a half float on many phone GPUs.
+        // 1 / (w * w), which the compiler may form for SHADE * PRIM, is then 0 from w = 128 on: black beyond that line.
         { "GLSL_VERSION", DualSource() && cc_features.opt_alpha
-                              ? "#version 300 es\n#extension GL_EXT_blend_func_extended : require\nprecision mediump float;"
-                              : "#version 300 es\nprecision mediump float;" },
+                              ? "#version 300 es\n#extension GL_EXT_blend_func_extended : require\nprecision highp float;"
+                              : "#version 300 es\nprecision highp float;" },
         { "attr", "in" },
         { "opengles", true },
         { "core_opengl", false },
